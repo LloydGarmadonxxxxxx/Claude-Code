@@ -482,9 +482,9 @@ const coneMat = new THREE.ShaderMaterial({
     #endif
     w=modelMatrix*w; vN=normalize(mat3(modelMatrix)*normal); vV=cameraPosition-w.xyz; gl_Position=projectionMatrix*viewMatrix*w;}`,
   fragmentShader:`uniform float uTime;varying float vH;varying vec3 vN,vV;
-    void main(){ float t=clamp(vH/2.9+.5,0.,1.), near=smoothstep(3.,11.,length(vV));   // fade when the camera is right beside it
+    void main(){ float t=clamp(vH/2.9+.5,0.,1.), near=smoothstep(8.,18.,length(vV));   // fade when the camera is right beside it
       float rim=pow(clamp(1.-abs(dot(normalize(vN),normalize(vV))),0.,1.),1.4);
-      float a=t*t*(.55+.45*(1.-rim))*.16*(.92+.08*sin(uTime*7.+vH*3.))*near;
+      float a=t*t*(.55+.45*(1.-rim))*.11*(.92+.08*sin(uTime*7.+vH*3.))*near;
       gl_FragColor=vec4(vec3(1.,.72,.34)*clamp(a,0.,1.),1.);}`
 });
 { const cg = new THREE.ConeGeometry(1.9, 2.9, 28, 1, true), im = new THREE.InstancedMesh(cg, coneMat, lampSpots.length), m4 = new THREE.Matrix4();
@@ -697,9 +697,9 @@ const comet = {a:0, alive:true, t:0, g:new THREE.Group()};
   comet.st.scale.setScalar(6.5); comet.g.add(comet.st);
   comet.light = new THREE.PointLight('#ffb040', 14, 16, 1.8); comet.g.add(comet.light); scene.add(comet.g); }
 const sparks = [];
-for(let i=0;i<160;i++){ const s = glow('#ffe39a', .8, 0, 2); s.visible = false; scene.add(s); sparks.push({s, life:0, v:new THREE.Vector3()}); }
+for(let i=0;i<160;i++){ const s = glow('#ffe39a', .8, 0, 1.25); s.visible = false; scene.add(s); sparks.push({s, life:0, v:new THREE.Vector3()}); }
 let sparkI = 0;
-function spark(p, n, spread=6, size=.8){ for(let i=0;i<n;i++){ const k = sparks[sparkI++ % sparks.length]; k.s.position.copy(p); k.v.set(rnd(-1,1),rnd(0,1.5),rnd(-1,1)).multiplyScalar(spread); k.life = 1; k.s.scale.setScalar(size); k.s.visible = true; } }
+function spark(p, n, spread=6, size=.8){ for(let i=0;i<n;i++){ const k = sparks[sparkI++ % sparks.length]; k.s.position.copy(p); k.v.set(rnd(-1,1),rnd(0,1.5),rnd(-1,1)).multiplyScalar(spread); k.life = 1; k.s.scale.setScalar(size*.55); k.s.visible = true; } }
 /* ---- golden ribbon trail (flying) ---- */
 const TRN = 56, trail = {pts:[], k:0};
 const trGeo = new THREE.BufferGeometry(); trGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(TRN*2*3),3)); trGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(TRN*2*3),3));
@@ -1251,6 +1251,7 @@ function step(dt, T){
     { const mx = P.x-o.x, mz = P.z-o.z, my = P.y+1.2-y, md = Math.hypot(mx,my,mz);
       if(md < 5.5){ const k = Math.min(1, (1 - md/5.5)*9*dt + 2.5*dt); o.x += mx*k; o.z += mz*k; o.base += my*k; y += my*k; } }   // gentle magnet
     o.g.position.set(o.x, y, o.z); o.g.userData.st.material.rotation = T*.6 + o.ph;
+    { const cd = o.g.position.distanceTo(camera.position); o.g.userData.st.material.opacity = THREE.MathUtils.smoothstep(cd, 2.5, 7); }   // no giant halo right in the lens
     const dx = o.x-P.x, dz = o.z-P.z, dy = y-(P.y+1.2);
     if(dx*dx+dz*dz+dy*dy < 6.5){ o.alive = false; o.g.visible = false; o.t = 9; S.held++; hud(); popHud(); FX.fov += 1.6; spark(o.g.position, 10, 4); chime(S.held + 2);
       if(S.held === 3 && !S.delivered && !S.hint2){ S.hint2 = true; toast('带着星光，去教堂尖塔下的光圈'); }
@@ -1286,8 +1287,10 @@ function frame(){
   Q.acc += raw; Q.n++;
   if(Q.acc > 2){ const fps = Q.n/Q.acc; Q.acc = 0; Q.n = 0;
     if(Q.mode === 'auto'){
-      if(fps < 40 && Q.i < Q.steps.length-1){ Q.i++; applyTier(Q.i <= 2 ? 'mid' : 'low'); resize(); }
-      else if(fps > 58 && Q.i > 0 && ++Q.up > 4){ Q.up = 0; Q.i--; applyTier(Q.i === 0 ? 'high' : Q.i <= 2 ? 'mid' : 'low'); resize(); } } }
+      const throttled = Math.abs(fps - 15) < 1.2 || Math.abs(fps - 30) < 1 || document.hidden;      // a background / occluded window, not a slow GPU
+      if(T < 3 || throttled){ Q.up = 0; }
+      else if(fps < 40 && Q.i < Q.steps.length-1){ Q.i++; Q.up = 0; applyTier(Q.i <= 2 ? 'mid' : 'low'); resize(); }
+      else if(fps > 55 && Q.i > 0 && ++Q.up >= 2){ Q.up = 0; Q.i--; applyTier(Q.i === 0 ? 'high' : Q.i <= 2 ? 'mid' : 'low'); resize(); } } }
   pollPad();
   if(S.paused){ T -= dt; composer.render(0); requestAnimationFrame(frame); return; }
   FX.ts = THREE.MathUtils.lerp(FX.ts ?? 1, (S.running && P.trick && P.air && !P.fly && Math.abs(P.vy) < 4.5) ? .62 : 1, 1 - Math.exp(-dt*10));
@@ -1308,7 +1311,7 @@ function frame(){
   for(const r of ribbons) r.rotation.y += r.userData.spin*dt;
   beamFlash = Math.max(0, beamFlash - dt*.8);
   const near = smooth(8, 70, Math.hypot(camera.position.x-TOWER.x, camera.position.z-TOWER.z));
-  beam.material.opacity = (.05 + (S.held ? .06 + .035*Math.sin(T*3) : 0))*(.25 + .75*near) + beamFlash*.3;
+  beam.material.opacity = (.028 + (S.held ? .045 + .025*Math.sin(T*3) : 0))*(.2 + .8*near) + beamFlash*.25;
   ring.material.opacity = .25 + (S.held ? .35 + .2*Math.sin(T*4) : 0);
   tipGlow.scale.setScalar(7 + Math.sin(T*2)*.8 + beamFlash*10);
   lampT -= dt; if(lampT <= 0){ lampT = .25; updateLamps(); }
