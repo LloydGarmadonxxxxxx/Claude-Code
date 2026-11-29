@@ -959,16 +959,24 @@ function drawMap(){
 const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, {type:THREE.HalfFloatType, samples:4}));
 composer.addPass(new RenderPass(scene, camera));
 const bloom = new UnrealBloomPass(new THREE.Vector2(256,256), .42, .78, 1.0); composer.addPass(bloom);
+const flowRT = new THREE.WebGLRenderTarget(256, 144, {minFilter:THREE.LinearFilter, magFilter:THREE.LinearFilter, depthBuffer:false});
+const flowMat = new THREE.ShaderMaterial({ uniforms:{uTime:{value:0}, uAsp:{value:16/9}}, depthTest:false, depthWrite:false,
+  vertexShader:`varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}`,
+  fragmentShader:`uniform float uTime,uAsp;varying vec2 vUv;${NOISE}
+    void main(){ vec2 p=vUv*vec2(uAsp,1.)*2.6; float a=fbm(p+vec2(uTime*.015,0.))*7.+fbm(p*2.3-uTime*.01)*2.;
+      gl_FragColor=vec4(cos(a)*.5+.5, sin(a)*.5+.5, 0., 1.); }`});
+const flowCam = new THREE.OrthographicCamera(-1,1,1,-1,0,1), flowScene = new THREE.Scene(); flowScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2,2), flowMat));
 const paintPass = new ShaderPass({
-  uniforms:{tDiffuse:{value:null}, uFill:{value:fillTex}, uRes:{value:new THREE.Vector2(1,1)}, uTime:{value:0}, uSpeed:{value:0}},
+  uniforms:{tDiffuse:{value:null}, uFill:{value:fillTex}, uFlow:{value:flowRT.texture}, uTaps:{value:7}, uRes:{value:new THREE.Vector2(1,1)}, uTime:{value:0}, uSpeed:{value:0}},
   vertexShader:`varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
   fragmentShader:`uniform sampler2D tDiffuse,uFill;uniform vec2 uRes;uniform float uTime,uSpeed;varying vec2 vUv;${NOISE}
-  vec2 flow(vec2 u){vec2 p=u*vec2(uRes.x/uRes.y,1.)*2.6;float a=fbm(p+vec2(uTime*.015,0.))*7.+fbm(p*2.3-uTime*.01)*2.;return vec2(cos(a),sin(a));}
+  uniform sampler2D uFlow;uniform int uTaps;
+  vec2 flow(vec2 u){return normalize(texture2D(uFlow,u).xy*2.-1.+1e-4);}
   void main(){
     vec2 px=1./uRes; vec3 c0=texture2D(tDiffuse,vUv).rgb; vec3 acc=c0; float ws=1.;
     float len=(1.6+2.2*noise(vUv*uRes/12.))*mix(.5,1.,smoothstep(.0,.4,vUv.y));   // less smear close to the lens
     vec2 pa=vUv, pb=vUv;
-    for(int i=1;i<7;i++){
+    for(int i=1;i<7;i++){ if(i>uTaps) break;
       pa+=flow(pa)*px*len; pb-=flow(pb)*px*len;
       vec3 ca=texture2D(tDiffuse,pa).rgb, cb=texture2D(tDiffuse,pb).rgb;
       float fall=1.-float(i)/8.;
@@ -995,12 +1003,12 @@ composer.addPass(paintPass);
 composer.addPass(new OutputPass());
 
 const Q = {acc:0, n:0, i:0, up:0, mode:'auto', steps:[Math.min(devicePixelRatio,1.5), 1.15, .9, .72]};
-const TIERS = {high:{i:0, grass:30000, shadow:2048, bloom:true, msaa:4}, mid:{i:1, grass:20000, shadow:1536, bloom:true, msaa:2}, low:{i:3, grass:10000, shadow:1024, bloom:false, msaa:0}};
+const TIERS = {high:{i:0, grass:30000, shadow:2048, bloom:true, msaa:4, taps:6}, mid:{i:1, grass:20000, shadow:1536, bloom:true, msaa:2, taps:4}, low:{i:3, grass:10000, shadow:1024, bloom:false, msaa:0, taps:3}};
 function applyTier(t){                          // pixel ratio, grass density, shadow resolution, bloom
   const T = TIERS[t]; if(!T) return;
   if(grassMesh) grassMesh.geometry.instanceCount = T.grass;
   if(moonL.shadow.mapSize.x !== T.shadow){ moonL.shadow.mapSize.set(T.shadow, T.shadow); if(moonL.shadow.map){ moonL.shadow.map.dispose(); moonL.shadow.map = null; } }
-  bloom.enabled = T.bloom;
+  bloom.enabled = T.bloom; paintPass.uniforms.uTaps.value = T.taps;
   for(const rt of [composer.renderTarget1, composer.renderTarget2]) if(rt.samples !== T.msaa){ rt.samples = T.msaa; rt.dispose(); }
 }
 function setQuality(mode){
@@ -1356,13 +1364,30 @@ function frame(){
   $('spd').textContent = Math.round(Math.max(0,P.v)*3.6);
   { const gf = $('gfill'); gf.style.strokeDashoffset = 157.1*(1 - Math.min(1, Math.max(0,P.v)/BOOST)); gf.classList.toggle('boost', P.v > CRUISE + .6); }
   $('mode').textContent = S.running ? (P.fly ? '飞行中 · Space 升 · Shift 降 · F 降落' : S.theater ? '电影镜头' : '') : '';
+  flowMat.uniforms.uTime.value = T; flowMat.uniforms.uAsp.value = camera.aspect;
+  renderer.setRenderTarget(flowRT); renderer.render(flowScene, flowCam); renderer.setRenderTarget(null);
   composer.render(dt);
   requestAnimationFrame(frame);
 }
 hud(); P.y = H(P.x, P.z); updateLamps();
 setQuality((() => { try { return localStorage.getItem('nuit-q') || 'auto'; } catch(e){ return 'auto'; } })());
 requestAnimationFrame(frame);
-window.__debug = {P, S, step, press, keys, endCut, toggleFly, get T(){ return T; }, advance(sec){ for(let i=0;i<sec*60;i++) step(1/60, T); camSnap = true; }};
+function bench(frames=12){
+  const gl = renderer.getContext(), px = new Uint8Array(4);
+  const run = () => { renderer.setRenderTarget(flowRT); renderer.render(flowScene, flowCam); renderer.setRenderTarget(null); composer.render(1/60); };
+  const ms = () => { run(); gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px); const t0 = performance.now(); for(let i=0;i<frames;i++) run(); gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,px); return +((performance.now()-t0)/frames).toFixed(1); };
+  const out = {canvas: renderer.domElement.width + 'x' + renderer.domElement.height, tier: Q.mode + '/' + Q.i, all: ms()};
+  const off = (label, f, undo) => { f(); out[label] = ms(); undo(); };
+  off('-bloom', () => bloom.enabled = false, () => applyTier(Q.i === 0 ? 'high' : Q.i <= 2 ? 'mid' : 'low'));
+  off('-paint', () => paintPass.enabled = false, () => paintPass.enabled = true);
+  off('-grass', () => grassMesh.visible = false, () => grassMesh.visible = true);
+  off('-shadow', () => { moonL.castShadow = false; }, () => { moonL.castShadow = true; });
+  off('-sky', () => sky.visible = false, () => sky.visible = true);
+  off('-dream', () => { motes.visible = false; ribbons.forEach(r => r.visible = false); }, () => { motes.visible = true; ribbons.forEach(r => r.visible = true); });
+  out.drawCalls = renderer.info.render.calls; out.tris = renderer.info.render.triangles;
+  return out;
+}
+window.__debug = {P, S, step, press, keys, endCut, toggleFly, bench, setQuality, get T(){ return T; }, advance(sec){ for(let i=0;i<sec*60;i++) step(1/60, T); camSnap = true; }};
 built = true; ready();
 }
 </script>
