@@ -1452,13 +1452,29 @@ function buildPainting(N){
   const L = new Float32Array(W*Hh); for(let i=0;i<W*Hh;i++) L[i] = (px[i*4]*.3 + px[i*4+1]*.59 + px[i*4+2]*.11)/255;
   const lum = (x,y) => L[Math.min(Hh-1, Math.max(0, y|0))*W + Math.min(W-1, Math.max(0, x|0))];
   const PW = 250, PH = PW*Hh/W;                                   // world size of the canvas
+  // ---- stroke flow field (128x80): structure-tensor orientation, signs made coherent so the paint can actually travel ----
+  const GW = 128, GH = 80, bs = W/GW, Jxx = new Float32Array(GW*GH), Jxy = new Float32Array(GW*GH), Jyy = new Float32Array(GW*GH), BL = new Float32Array(GW*GH);
+  for(let y=1;y<Hh-1;y++) for(let x=1;x<W-1;x++){ const gx = lum(x+1,y)-lum(x-1,y), gy = lum(x,y+1)-lum(x,y-1), c = ((y/bs)|0)*GW + ((x/bs)|0);
+    Jxx[c] += gx*gx; Jxy[c] += gx*gy; Jyy[c] += gy*gy; BL[c] += L[y*W+x]; }
+  const blur = (A, r) => { const o = new Float32Array(A.length); for(let y=0;y<GH;y++) for(let x=0;x<GW;x++){ let sum=0,n=0;
+    for(let j=-r;j<=r;j++) for(let i=-r;i<=r;i++){ const xx=x+i, yy=y+j; if(xx<0||yy<0||xx>=GW||yy>=GH) continue; sum += A[yy*GW+xx]; n++; } o[y*GW+x] = sum/n; } return o; };
+  const jxx = blur(Jxx,1), jxy = blur(Jxy,1), jyy = blur(Jyy,1), big = blur(blur(BL,3),3);
+  let FX = new Float32Array(GW*GH), FY = new Float32Array(GW*GH);
+  for(let y=0;y<GH;y++) for(let x=0;x<GW;x++){ const c = y*GW+x, th = .5*Math.atan2(2*jxy[c], jxx[c]-jyy[c]) + Math.PI/2;
+    let dx = Math.cos(th), dy = Math.sin(th);
+    // reference: circulate around every bright blob (moon, stars, swirl cores) + a gentle left-to-right wind
+    const gx = big[y*GW+Math.min(GW-1,x+1)] - big[y*GW+Math.max(0,x-1)], gy = big[Math.min(GH-1,y+1)*GW+x] - big[Math.max(0,y-1)*GW+x];
+    const rx = -gy*40 + .35, ry = gx*40; if(dx*rx + dy*ry < 0){ dx = -dx; dy = -dy; } FX[c] = dx; FY[c] = dy; }
+  for(let k=0;k<2;k++){ const ax = blur(FX,1), ay = blur(FY,1); for(let c=0;c<GW*GH;c++){ const l = Math.hypot(ax[c],ay[c]) || 1; FX[c] = ax[c]/l; FY[c] = ay[c]/l; } }
+  const fd = new Uint8Array(GW*GH*4); for(let c=0;c<GW*GH;c++){ fd[c*4] = (FX[c]*.5+.5)*255; fd[c*4+1] = (FY[c]*.5+.5)*255; fd[c*4+3] = 255; }
+  const field = new THREE.DataTexture(fd, GW, GH); field.magFilter = field.minFilter = THREE.LinearFilter; field.flipY = false; field.needsUpdate = true;
+  const fieldAt = (x,y) => { const c = Math.min(GH-1,(y/bs)|0)*GW + Math.min(GW-1,(x/bs)|0); return Math.atan2(FY[c], FX[c]); };
   const tgt = new Float32Array(N*3), st = new Float32Array(N*3), col = new Float32Array(N*3), seed = new Float32Array(N*4);
   for(let i=0;i<N;i++){
     const x = Math.random()*W, y = Math.random()*Hh, u = x/W, v = y/Hh, k = ((y|0)*W + (x|0))*4;
     const r = px[k]/255, g = px[k+1]/255, b = px[k+2]/255, l = r*.3 + g*.59 + b*.11;
     // brush direction = along the strokes (perpendicular to the luminance gradient, smoothed over a few pixels)
-    let gx = 0, gy = 0; for(let d=1; d<=4; d+=1.5){ gx += lum(x+d,y) - lum(x-d,y); gy += lum(x,y+d) - lum(x,y-d); }
-    const ang = Math.atan2(gy, gx) + Math.PI/2;
+    const ang = fieldAt(x,y);
     // depth layers: cypress in front, village mid, sky behind with bright swirls pushed forward
     const cyp = u < .34 && l < .34 && b < r + .2, town = v > .64, glowy = l > .6 && r > b + .18 && g > b + .1;
     let z = cyp ? 20 + (1-v)*4 : town ? 9 + (v-.64)*8 : -8 - (1-v)*12 + l*3.5;
@@ -1474,24 +1490,31 @@ function buildPainting(N){
   geo.setAttribute('position', new THREE.BufferAttribute(tgt,3)); geo.setAttribute('aStart', new THREE.BufferAttribute(st,3));
   geo.setAttribute('aCol', new THREE.BufferAttribute(col,3)); geo.setAttribute('aSeed', new THREE.BufferAttribute(seed,4));
   const mat = new THREE.ShaderMaterial({ depthWrite:true, transparent:false, fog:false,
-    uniforms:{uP:{value:0}, uTime:{value:0}, uScale:{value:500}, uSize:{value:PW/1024*5.2}},
-    vertexShader:`attribute vec3 aStart,aCol;attribute vec4 aSeed;uniform float uP,uTime,uScale,uSize;varying vec3 vC;varying float vAng,vA,vGlow;${NOISE}
+    uniforms:{uP:{value:0}, uTime:{value:0}, uScale:{value:500}, uSize:{value:PW/1024*5.6}, uField:{value:field}, uPS:{value:new THREE.Vector2(PW,PH)}},
+    vertexShader:`attribute vec3 aStart,aCol;attribute vec4 aSeed;uniform float uP,uTime,uScale,uSize;uniform sampler2D uField;uniform vec2 uPS;
+      varying vec3 vC;varying float vAng,vA,vGlow;
+      vec2 fdir(vec2 xy){ vec2 uv=vec2(xy.x/uPS.x+.5,.5-xy.y/uPS.y); return texture2D(uField,uv).xy*2.-1.; }   // image space (y down)
       void main(){
         float sd=aSeed.x, p=clamp(uP*1.7-sd*.7,0.,1.), e=p*p*(3.-2.*p);
-        vec3 tgt=position;
-        // once assembled, every stroke keeps sliding along its own direction: the swirls flow
-        float flow=aSeed.z, ph=fract(uTime*.09+sd*7.);
-        vec2 dir=vec2(cos(aSeed.y),sin(aSeed.y));
-        tgt.xy+=dir*(ph-.5)*1.5*flow + vec2(sin(uTime*.6+sd*40.),cos(uTime*.5+sd*31.))*.12*flow;
-        tgt.z+=sin(uTime*.4+tgt.x*.03+tgt.y*.02)*1.1*flow;                                   // the canvas breathes
-        vec3 mid=mix(aStart,tgt,.5)+vec3(sin(sd*20.)*30.,40.+sd*30.,0.);
+        float flow=aSeed.z;
+        // each dab is carried along the painting's own strokes: it is born, travels a short way, and melts away
+        float age=fract(uTime*(.055+.05*fract(sd*91.))+sd*13.), env=sin(3.14159*age);
+        float Lr=10.*flow;
+        vec3 tgt=position; vec2 d0=fdir(tgt.xy); vec2 q=tgt.xy-vec2(d0.x,-d0.y)*Lr*.5;
+        float h=Lr*age/6.; vec2 d=d0;
+        for(int i=0;i<6;i++){ d=fdir(q); q+=vec2(d.x,-d.y)*h; }
+        tgt.xy=q;
+        tgt.z+=sin(uTime*.35+tgt.x*.03+tgt.y*.025)*1.2*flow;                                   // the canvas breathes
+        vec3 mid=mix(aStart,position,.5)+vec3(sin(sd*20.)*30.,40.+sd*30.,0.);
         vec3 pos=mix(mix(aStart,mid,e),mix(mid,tgt,e),e);                                      // a curved flight up into place
-        float fly=1.-smoothstep(.75,1.,e);                                                     // in flight: a small golden firefly
-        vC=mix(aCol, vec3(1.,.62,.22)*1.6, fly*.9);
-        vAng=aSeed.y; vGlow=aSeed.w;
+        float fly=1.-smoothstep(.75,1.,e);
+        float live=mix(1.,.82+.36*env,flow*(1.-fly));                                          // light travels along the swirls
+        vC=mix(aCol*live*(1.+aSeed.w*.25*sin(uTime*1.7+sd*30.)), vec3(1.,.62,.22)*1.6, fly*.9);
+        vAng=mix(aSeed.y, atan(d.y,d.x), step(.01,flow)*(1.-fly)); vGlow=aSeed.w;
         vec4 mv=modelViewMatrix*vec4(pos,1.); gl_Position=projectionMatrix*mv;
-        vA=smoothstep(.0,.08,p)*smoothstep(8.,40.,-mv.z);                                       // nothing smears across the lens
-        gl_PointSize=clamp(uSize*mix(1.,.3,fly)*(aSeed.w>.5?1.35:1.)*uScale/-mv.z, 1., 28.);
+        vA=smoothstep(.0,.08,p)*smoothstep(8.,40.,-mv.z);
+        float sz=mix(1.,.45+.55*env,min(flow,1.)*(1.-fly));
+        gl_PointSize=clamp(uSize*sz*mix(1.,.3,fly)*(aSeed.w>.5?1.35:1.)*uScale/-mv.z, 1., 28.);
       }`,
     fragmentShader:`varying vec3 vC;varying float vAng,vA,vGlow;
       void main(){ vec2 q=gl_PointCoord-.5; float c=cos(vAng),s=sin(vAng); q=mat2(c,-s,s,c)*q;
