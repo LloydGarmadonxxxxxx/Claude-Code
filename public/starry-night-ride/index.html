@@ -1137,9 +1137,22 @@ function deflect(nx, nz, dt){            // turn the bike to run along the wall;
   if(P.air && P.fly) return;
   const hx = Math.sin(P.yaw), hz = Math.cos(P.yaw), into = hx*nx + hz*nz;
   if(into >= 0) return;
+  const fresh = (P.wallT||0) <= 0, sq = into*into;
   const tx = hx - nx*into, tz = hz - nz*into, tl = Math.hypot(tx, tz);
-  if(tl > .08){ const ty = Math.atan2(tx, tz); let dy = ty - P.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); P.yaw += dy*Math.min(1, dt*14); }
-  P.v *= 1 - Math.min(.5, into*into*.5*Math.min(1, dt*30));
+  // choose which way to slide once per contact, so a square hit never flip-flops left/right
+  if(fresh){
+    if(tl > .25) P.wallSide = Math.sign(tx*-nz + tz*nx) || 1;
+    else { const o = (sd) => blockedAt(P.x + sd*-nz*4 + nx*.6, P.z + sd*nx*4 + nz*.6) ? 1 : 0; P.wallSide = o(1) <= o(-1) ? 1 : -1; }
+    P.v *= 1 - .5*sq*sq;                                                  // the knock itself: only a square hit really costs speed
+    const k = sq > .35 ? 2.5 + P.v*.18 : 0; P.kx = nx*k; P.kz = nz*k;   // and a little recoil off the wall
+  }
+  P.wallT = .35;
+  const sx = -nz*P.wallSide, sz = nx*P.wallSide;
+  let dy = Math.atan2(sx, sz) - P.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+  const maxRate = (1.4 + 2.4*sq)*dt;                                     // gentle on a glance, firmer head-on — never a snap
+  P.yaw += THREE.MathUtils.clamp(dy*(1 - Math.exp(-dt*4)), -maxRate, maxRate);
+  P.wallSteer = THREE.MathUtils.clamp(dy*1.4, -1, 1);                    // and lean into it like you'd steer away yourself
+  P.v = Math.max(0, P.v - sq*5*dt);
 }
 function collide(dt){
   const vx0 = P.x, vz0 = P.z; let hit = false;
@@ -1241,13 +1254,16 @@ function step(dt, T){
   else P.v = Math.max(target, P.v - (P.stopped ? 5 + P.v*.55 : 4)*dt);
   // steering like a real bike: input sets a lean, the lean makes the turn; tighter when slow, wider when fast
   P.assistT = (P.assistT||0) - dt; if(P.assistT <= 0){ P.assistT = .05; P.assist = assistSteer(); }
-  const manual = Math.abs(steerIn) > .1, want = manual || P.assist == null ? steerIn : P.assist;
+  P.wallT = Math.max(0, (P.wallT||0) - dt);
+  const manual = Math.abs(steerIn) > .1; let want = manual || P.assist == null ? steerIn : P.assist;
+  if(P.wallT > 0 && !P.air) want = THREE.MathUtils.clamp(want + (P.wallSteer||0)*(manual ? .5 : 1), -1, 1);
   P.steer = THREE.MathUtils.lerp(P.steer || 0, cut.on ? 0 : want, 1 - Math.exp(-dt*(manual ? 10 : 6)));
   const maxBank = (P.fly ? .72 : .44) * Math.min(1, P.v/5 + .15);
   P.bank = THREE.MathUtils.lerp(P.bank || 0, P.steer*maxBank, 1 - Math.exp(-dt*(P.fly ? 3.2 : P.air ? 3 : 9)));
   const turnRate = 2.5/(1 + P.v*.042) * Math.min(1, P.v/3 + .3);
   P.yaw += (P.bank/.44) * turnRate * (P.fly ? .95 : P.air ? .55 : 1) * dt;
   P.x += Math.sin(P.yaw)*P.v*dt; P.z += Math.cos(P.yaw)*P.v*dt;
+  if(P.kx || P.kz){ P.x += P.kx*dt; P.z += P.kz*dt; const d = Math.exp(-dt*6); P.kx *= d; P.kz *= d; if(Math.abs(P.kx) + Math.abs(P.kz) < .02) P.kx = P.kz = 0; }
   collide(dt);
   const R = Math.hypot(P.x, P.z); if(R > 250){ P.x *= 250/R; P.z *= 250/R; }
   const g = Math.max(H(P.x, P.z), roofUnder(P.x, P.z, P.y));
@@ -1379,8 +1395,10 @@ function frame(){
   if(AU.brake) AU.brake.gain.value = (!AU.muted && S.running && P.stopped && P.v > 1.5 && !P.air) ? Math.min(.05, P.v*.004) : 0;
   if(AU.wind){ const sp = S.running ? Math.max(0,P.v) : 0; AU.wind.g.gain.value = AU.muted ? 0 : Math.min(.09, sp*.0035 + (P.fly ? .03 : 0)); AU.wind.f.frequency.value = 300 + sp*30; }
 
-  // camera
-  const fx = Math.sin(P.yaw), fz = Math.cos(P.yaw);
+  // camera: follows a smoothed heading, so a sudden swerve never whips the view
+  if(camSnap || P.camYaw === undefined) P.camYaw = P.yaw;
+  else { const dyc = Math.atan2(Math.sin(P.yaw - P.camYaw), Math.cos(P.yaw - P.camYaw)); P.camYaw += dyc*(1 - Math.exp(-dt*(P.wallT > 0 ? 3 : 6))); }
+  const fx = Math.sin(P.camYaw), fz = Math.cos(P.camYaw);
   if(S.theater || !S.running){
     const a = T*.1 + (S.running ? P.yaw : 0), r = S.running ? 9 : 26;
     camT.set(P.x + Math.cos(a)*r, P.y + (S.running ? 4.2 : 7), P.z + Math.sin(a)*r);
@@ -1401,7 +1419,9 @@ function frame(){
     const ax = P.x, ay = P.y + 1.6, az = P.z; let ok = 1;
     for(let i=1;i<=14 && ok === 1;i++){ const t = i/14, x = ax + (camT.x-ax)*t, y = ay + (camT.y-ay)*t, z = az + (camT.z-az)*t;
       for(const o of obs){ if(o.r < 1.2) continue; const dx = x-o.x, dz = z-o.z; if(dx*dx+dz*dz < (o.r*1.02+.5)**2 && y < H(o.x,o.z) + o.r*1.6 + 1.5){ ok = (i-1)/14; break; } } }
-    if(ok < 1){ const t = Math.max(.45, ok); camT.set(ax + (camT.x-ax)*t, ay + (camT.y-ay)*t + (1-t)*2.2, az + (camT.z-az)*t); } }
+    const want = ok < 1 ? Math.max(.45, ok) : 1;                     // ease the pull-in, no pops when scraping along walls
+    P.camPull = THREE.MathUtils.lerp(P.camPull ?? 1, want, 1 - Math.exp(-dt*(want < (P.camPull ?? 1) ? 9 : 2.5)));
+    const t = P.camPull; if(t < .999) camT.set(ax + (camT.x-ax)*t, ay + (camT.y-ay)*t + (1-t)*2.2, az + (camT.z-az)*t); }
   const k = camSnap ? 1 : 1 - Math.exp(-dt*(intro > 0 ? 2.5 : 4 - (P.flyK||0)*1.4)); camSnap && lookS.copy(look); camSnap = false;
   camera.position.lerp(camT, k); lookS.lerp(look, 1 - Math.exp(-dt*7));
   const gy = H(camera.position.x, camera.position.z) + 1; if(camera.position.y < gy) camera.position.y = gy;
@@ -1558,7 +1578,7 @@ window.__warmup = () => {            // compile every shader up front (hidden on
   try { renderer.compile(scene, camera); } catch(e){}
   hid.forEach(o => o.visible = false);
 };
-window.__debug = {startFinale, benchFinale(){ startFinale(); FIN.t = 12; return bench(8); }, get FIN(){ return FIN; },P, S, step, press, keys, endCut, toggleFly, bench, setQuality, get T(){ return T; }, advance(sec){ for(let i=0;i<sec*60;i++) step(1/60, T); camSnap = true; }};
+window.__debug = {solids, startFinale, benchFinale(){ startFinale(); FIN.t = 12; return bench(8); }, get FIN(){ return FIN; },P, S, step, press, keys, endCut, toggleFly, bench, setQuality, get T(){ return T; }, advance(sec){ for(let i=0;i<sec*60;i++) step(1/60, T); camSnap = true; }};
 built = true; ready();
 }
 </script>
