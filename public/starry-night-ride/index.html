@@ -1320,6 +1320,7 @@ function step(dt, T){
     const nl = Math.min(11, Math.floor(S.delivered/PER_STAR));
     if(nl > S.lit){ S.lit = nl; skyMat.uniforms.uLit.value = nl; skyMat.uniforms.uFlare.value = 1;
       setTimeout(() => { toast(nl >= 11 ? '整片星空都被你点亮了' : `第 ${nl} 颗星被点亮`); for(let i=0;i<6;i++) chime(5+i, .12, i*.09); }, 1300);
+      if(nl >= 10 && !FIN.obj) setTimeout(prebuildFinale, 1800);                  // build the 150k-dab painting early, off the critical moment
       if(nl >= 11 && !S.won){ S.won = true; setTimeout(() => { if(S.running) startFinale(); }, 2600); } }
     spark(tmpV.set(TOWER.x, towerY+28, TOWER.z), 36, 9, 1.2); S.held = 0; hud(); beamFlash = 1;
   }
@@ -1496,6 +1497,7 @@ function buildPainting(N){
         gl_FragColor=vec4(vC*shade*vA,1.); }`});
   const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; return pts;
 }
+function prebuildFinale(){ if(FIN.obj) return; FIN.obj = buildPainting(Q.i === 0 ? 150000 : Q.i <= 2 ? 100000 : 60000); FIN.obj.visible = false; scene.add(FIN.obj); }
 function startFinale(){
   if(FIN.on) return; FIN.on = true; FIN.t = 0; FIN.shown = false; S.theater = false;
   document.body.classList.add('cine');
