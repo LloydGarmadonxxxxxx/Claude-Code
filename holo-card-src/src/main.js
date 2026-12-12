@@ -87,6 +87,7 @@ catch (e) {
   console.error(e);
   $('#busy').classList.add('on'); $('#busy').classList.remove('spin');
   $('#busyTxt').textContent = '这个浏览器没法开启 3D 显示（WebGL）。换 Chrome、Safari 或 Edge 的最新版再打开试试。';
+  window.__nogl = 1;
   throw e;
 }
 const input = new TiltInput($('#stage'), { onTap: (x, y) => scene.addRipple(x, y) });
