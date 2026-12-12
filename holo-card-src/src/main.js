@@ -2,7 +2,7 @@ import { CardScene } from './scene.js';
 import { TiltInput } from './input.js';
 import { CamEnv, findEyes } from './extras.js';
 import { demoScene } from './art.js';
-import { processArt, coverCanvas, AW, AH } from './process.js';
+import { processArt, coverCanvas, frameCanvas, preparedMaps, AW, AH } from './process.js';
 import * as THREE from 'three';
 
 // ---------------- 选项 ----------------
@@ -49,7 +49,7 @@ function rollFx(r) {
     thick: true, shadow: true, rim: true, dof: true, sway: true, eyes: true, glass: true, ripple: true,
     sweep: p(.7), daynight: false, beam: false, dust: false, foil: false, dispersion: false, gold: false, runes: false,
   };
-  const accents = ['foil', 'foil', 'gold', 'gold', 'dust', 'beam', 'daynight', 'runes', 'dispersion'];
+  const accents = ['foil', 'foil', 'gold', 'gold', 'dust', 'beam', 'runes', 'dispersion'];
   const n = { N: p(.5) ? 1 : 0, R: 1, SR: p(.5) ? 2 : 1, SSR: 2 }[r];
   for (let i = 0; i < n; i++) fx[pick(accents)] = true;
   return fx;
@@ -59,7 +59,7 @@ const state = {
   mode: 'random', locks: new Set(),
   cfg: {
     rarity: 'SSR', material: 'matte', style: 'classic', element: 'none', foilPattern: 'guilloche', weather: 'clear',
-    name: '星翼·守望者', desc: DESC.none[0], atk: 3200, def: 2650, serial: 'No.007 / 050',
+    name: '永夜·不归', desc: '有些故事，只在夜里发生。', atk: 3200, def: 2650, serial: 'No.007 / 050',
     fx: Object.fromEntries(FX.map(([k]) => [k, true])),
   },
 };
@@ -185,7 +185,7 @@ async function useArt(canvasArt, opts = {}) {
   busy = true; const dl = {};
   try {
     const res = await processArt(canvasArt, {
-      depth: opts.depth, onStage: (s, p, total) => {
+      depth: opts.depth, matte: opts.matte, onStage: (s, p, total) => {
         if (s === 'download' || s === 'download2') {
           dl[s] = { p, t: total || dl[s]?.t || 0 };
           const a = dl.download || { p: 0, t: 0 }, b = dl.download2 || { p: 0, t: 0 };
@@ -226,7 +226,7 @@ async function onFile(file) {
   let bmp;
   try { bmp = await createImageBitmap(file, { imageOrientation: 'from-image' }); }
   catch { try { const img = new Image(); img.src = URL.createObjectURL(file); await img.decode(); bmp = img; } catch { overlay.classList.remove('on'); toast('这张图片打不开，换一张试试'); return; } }
-  const { canvas: cc } = coverCanvas(bmp, bmp.width || bmp.naturalWidth, bmp.height || bmp.naturalHeight, AW, AH);
+  const { canvas: cc } = frameCanvas(bmp, bmp.width || bmp.naturalWidth, bmp.height || bmp.naturalHeight);
   await useArt(cc);
 }
 
@@ -293,8 +293,18 @@ window.__debug = {
   showBusy('正在准备');
   try {
     if (document.fonts) await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 2500))]);
-    const d = demoScene(AW, AH);
-    await useArt(d.canvas, { depth: { d: d.depth, w: d.w, h: d.h } });
+    // 首页展示卡：图、遮罩、深度都是事先算好的，打开就能看
+    const load = (u) => new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = u; });
+    try {
+      const [img, mi, di] = await Promise.all([load('./showcase.jpg'), load('./showcase_m.png'), load('./showcase_d.png')]);
+      // 展示图左边有标题字，整体往右挪一点，倾斜时字也不被画框切掉
+      const SHIFT = .035;
+      const maps = preparedMaps(mi, di, SHIFT);
+      await useArt(frameCanvas(img, img.naturalWidth, img.naturalHeight, { shift: SHIFT }).canvas, maps);
+    } catch (e) {
+      const d = demoScene(AW, AH);
+      await useArt(d.canvas, { depth: { d: d.depth, w: d.w, h: d.h } });
+    }
   } catch (e) { console.error(e); showBusy('出了点问题：' + (e && e.message || e)); return; }
   window.__debug.ready = true;
   requestAnimationFrame(loop);

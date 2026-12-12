@@ -182,12 +182,14 @@ void main(){
 
   if (uMat == 0) { // 珠光：缎面珍珠底，只在反光里透出很淡的薄膜虹彩
     float film = ndv*1.35 + tx.r*.9 + fbm3(uv*3.)*.35 + tv*.35;
-    vec3 rb = uDisp > 0. ? rainbowD(film, .03) : rainbow(film);
-    vec3 irid = mix(vec3(1.), rb*rb*1.6, .24);
-    vec3 alb = vec3(.05,.05,.056);
+    // 黑珍珠：深色底，反光里是很淡的香槟金到冷银的过渡，不出现彩虹绿
+    vec3 rb = rainbowD(film, .03);
+    vec3 sheen = mix(vec3(1.,.87,.76), vec3(.84,.86,1.), .5 + .5*sin(film*2.6));
+    vec3 irid = uDisp > 0. ? mix(vec3(1.), rb*rb*1.5, .2) : mix(vec3(1.), sheen*1.12, .6);
+    vec3 alb = vec3(.034,.033,.036);
     vec3 e = env(normalize(R + normalize(vWT)*(fbm3(uv*9.)-.5)*.12));
-    col = alb * (uAmbCol*.5 + uLightCol*(ndl*.5 + .1)) * ao + e * irid * (.09 + .3*fres) * ao;
-    col += uLightCol * irid * (pow(ndh, 40.)*.4 + pow(ndh, 7.)*.035);
+    col = alb * (uAmbCol*.5 + uLightCol*(ndl*.5 + .1)) * ao + e * irid * (.06 + .26*fres) * ao;
+    col += uLightCol * irid * (pow(ndh, 46.)*.42 + pow(ndh, 7.)*.03);
   } else if (uMat == 1) { // 金属浮雕
     float brush = vnoise(vec2(uv.x*2.5, uv.y*520.))*.5 + vnoise(vec2(uv.x*6., uv.y*1300.))*.5;
     vec2 warp = vec2(fbm3(uv*vec2(2.2,1.6)+3.), fbm3(uv*vec2(1.7,2.4)+9.)) - .5;
@@ -237,7 +239,7 @@ void main(){
     vec3 fc = uFoilCol;
     vec3 e = env(R);
     vec3 foil = fc * (e*.8 + uLightCol*(pow(ndh, 50.)*1.6 + pow(ndh, 8.)*.08) + uAmbCol*.035);
-    if (uMat == 1) foil = col * .1 + uTint * uLightCol * pow(ndh, 30.) * .15;  // 金属上改成阴刻
+    if (uMat == 1) foil = col * .07 + vec3(.012,.011,.01) + uTint * uLightCol * pow(ndh, 60.) * .35;  // 金属上用黑色珐琅填字，清楚又克制
     col = mix(col, foil, tx.b);
   }
 
@@ -645,8 +647,8 @@ void main(){
     float vis = smoothstep(.6, .05, length(uTilt - uFoilAngle));
     float tv = dot(V, normalize(vWT))*2.2 + dot(V, normalize(vWB))*1.4;
     vec3 rb = rainbowD(fp.y*2. + tv + uv.y, .04);
-    vec3 tone = mix(vec3(.5), rb*rb, uDisp > 0. ? .45 : .2);
-    col += tone * fp.x * (.002 + .028*vis) * uFoil;
+    vec3 tone = mix(vec3(.5), rb*rb, uDisp > 0. ? .35 : 0.);
+    col += tone * fp.x * (.002 + .024*vis) * uFoil;
   }
   // 整面镭射（镭射材质）
   if (uHolo > 0.) {

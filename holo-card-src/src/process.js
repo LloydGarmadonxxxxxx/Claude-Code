@@ -20,6 +20,44 @@ export function coverCanvas(src, sw, sh, w = AW, h = AH, zoom = 1) {
   return { canvas: c, xf: [w / dw, h / dh, (dw - w) / 2 / dw, (dh - h) / 2 / dh] };
 }
 
+// 按画框取景：让图片铺满“看得见的窗口”，而不是整张卡（否则下面四分之一会被卡框挡住）
+// 竖图偏向显示上半部分（脸通常在上面），窗口外用模糊的同图补满
+export function frameCanvas(src, sw, sh, { fill = 'blur', w = AW, h = AH, shift = 0 } = {}) {
+  const c = mk(w, h), g = c.getContext('2d');
+  g.imageSmoothingQuality = 'high';
+  const wx0 = .072 * w, wx1 = .928 * w, wy0 = .112 * h, wy1 = .738 * h;
+  // 左右只留很少余量，竖图两侧的文字、人物不被裁掉；上下余量照旧（画框会遮住多出的部分）
+  const ww = wx1 - wx0, wh = wy1 - wy0, m = 1.08, mx = 1.015;
+  const s = Math.max(ww * mx / sw, wh * m / sh);
+  const dw = sw * s, dh = sh * s;
+  const dx = (wx0 + wx1) / 2 - dw / 2 + shift * ww;
+  let dy = (wy0 + wy1) / 2 - dh / 2;
+  if (dh > wh * m) {
+    const top = wy0 - wh * (m - 1) / 2, extra = dh - wh * m;
+    dy = top - extra * .22;
+  }
+  if (fill === 'blur') {
+    const cs = Math.max(w / sw, h / sh) * 1.15;
+    g.filter = 'blur(28px) brightness(.8)'; g.drawImage(src, (w - sw * cs) / 2, (h - sh * cs) / 2, sw * cs, sh * cs); g.filter = 'none';
+  } else { g.fillStyle = fill; g.fillRect(0, 0, w, h); }
+  g.drawImage(src, dx, dy, dw, dh);
+  return { canvas: c };
+}
+function canvasToArr(c, W, H) {
+  const d = mk(W, H), g = d.getContext('2d'); g.drawImage(c, 0, 0, W, H);
+  const px = g.getImageData(0, 0, W, H).data, a = new Float32Array(W * H);
+  for (let i = 0; i < W * H; i++) a[i] = px[i * 4] / 255;
+  return a;
+}
+// 事先算好的遮罩/深度图（首页展示卡用，打开就有，不用等模型）
+export function preparedMaps(maskImg, depthImg, shift = 0) {
+  const mw = maskImg.naturalWidth || maskImg.width, mh = maskImg.naturalHeight || maskImg.height;
+  const matte = canvasToArr(frameCanvas(maskImg, mw, mh, { fill: '#000', shift }).canvas, LW, LH);
+  const dw = depthImg.naturalWidth || depthImg.width, dh = depthImg.naturalHeight || depthImg.height;
+  const d = canvasToArr(frameCanvas(depthImg, dw, dh, { shift }).canvas, LW, LH);
+  return { matte, depth: { d, w: LW, h: LH } };
+}
+
 // ---------- AI 深度 ----------
 export async function loadDepthModel(onProgress) {
   if (depthPipe) return depthPipe;
@@ -264,11 +302,11 @@ const sleep = () => new Promise(r => setTimeout(r, 0));
 
 // ---------- 主流程 ----------
 // 返回 { art, artBlur, bg, bgBlur, subjData(Uint8 RGBA LW×LH，自下而上), bgDepth(Uint8 R, 自下而上), bgW, bgH, depthSource, maskBox }
-export async function processArt(artCanvas, { depth: givenDepth, onStage } = {}) {
+export async function processArt(artCanvas, { depth: givenDepth, matte: givenMatte, onStage } = {}) {
   let d, source = 'ai';
   if (givenDepth) { d = givenDepth.w === LW ? givenDepth.d : scaleUp(givenDepth.d, givenDepth.w, givenDepth.h, LW, LH); source = 'given'; }
   // 抠图和深度两个模型同时下载，第一次打开少等一半
-  const mattePromise = givenDepth ? Promise.resolve(null) : aiMatte(artCanvas, (p, total) => onStage?.('download2', p, total));
+  const mattePromise = givenMatte ? Promise.resolve(givenMatte) : givenDepth ? Promise.resolve(null) : aiMatte(artCanvas, (p, total) => onStage?.('download2', p, total));
   if (givenDepth) {}
   else {
     onStage?.('depth', 0);
@@ -324,8 +362,8 @@ export async function processArt(artCanvas, { depth: givenDepth, onStage } = {})
     blur(soft, LW, LH, 1);
   }
   // 留给补全的洞（稍微扩大，去掉边缘光晕）
-  const hole = new Float32Array(N); for (let i = 0; i < N; i++) hole[i] = Math.max(keep[i], soft[i] > .1 ? 1 : 0);
-  blur(hole, LW, LH, 5);
+  const hole = new Float32Array(N); for (let i = 0; i < N; i++) hole[i] = Math.max(keep[i], soft[i] > (matte ? .03 : .1) ? 1 : 0);
+  blur(hole, LW, LH, matte ? 8 : 5);
   const holeK = new Float32Array(N); for (let i = 0; i < N; i++) holeK[i] = hole[i] > .08 ? 0 : 1;
 
   // 背景深度：洞里用周围补全，再压到主体之后
