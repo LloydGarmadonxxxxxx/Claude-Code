@@ -149,7 +149,7 @@ uniform vec3 uFoilCol;
 uniform float uGold, uGlow, uBurn, uFoil, uSweep, uDisp, uShadowOn, uLift, uBack;
 uniform vec3 uRuneCol;
 uniform int uFoilType; uniform vec2 uFoilAngle;
-uniform sampler2D uArt; uniform sampler2D uSD;
+uniform sampler2D uArt; uniform sampler2D uSD; uniform float uWinB;
 varying vec2 vUv; varying vec3 vWPos; varying vec3 vWN; varying vec3 vWT; varying vec3 vWB;
 
 void main(){
@@ -263,7 +263,10 @@ void main(){
     vec2 so = uLightL.xy / max(uLightL.z, .25) * uLift / vec2(CW, CH);
     vec2 suv = uv + so;
     float sh = 0.;
-    if (suv.x > 0. && suv.x < 1. && suv.y > 0. && suv.y < 1.) sh = texture(uSD, suv, 2.5).g;
+    // 只有真正探出画框的部分才投影：画框下沿以下、图片边缘的部分藏在卡框后面，不投影
+    if (suv.x > 0. && suv.x < 1. && suv.y > 0. && suv.y < 1.)
+      sh = texture(uSD, suv, 2.5).g * smoothstep(uWinB - .02, uWinB + .06, suv.y)
+         * smoothstep(.0, .05, suv.x) * smoothstep(1., .95, suv.x) * smoothstep(1., .95, suv.y);
     col *= 1. - sh * .55 * uShadowOn;
   }
 
@@ -420,7 +423,7 @@ void main(){
 }`;
 
 export const SUBJ_FRAG = /* glsl */`
-uniform sampler2D uSD, uArt, uArtBlur, uWin;
+uniform sampler2D uSD, uDet, uArt, uArtBlur, uWin;
 uniform vec4 uArtXf;
 uniform float uDof, uFocus, uRim, uShell, uShellN, uBreak, uFlash, uWinBottom, uA2C;
 uniform vec4 uEyes[2]; uniform float uEyeOn;
@@ -462,12 +465,14 @@ void main(){
   float Dl = texture(uSD, uv - vec2(e.x,0.)*6.).r, Dr = texture(uSD, uv + vec2(e.x,0.)*6.).r;
   float Dd = texture(uSD, uv - vec2(0.,e.y)*6.).r, Du = texture(uSD, uv + vec2(0.,e.y)*6.).r;
   float inner = smoothstep(.0, .25, sd.a);
-  vec2 gN = (vec2(dl-dr, dd-du)*16. + vec2(Dl-Dr, Dd-Du)*5.) * mix(.35, 1., inner);
+  float hl = texture(uDet, uv - vec2(e.x,0.)*2.).r, hr = texture(uDet, uv + vec2(e.x,0.)*2.).r;
+  float hd = texture(uDet, uv - vec2(0.,e.y)*2.).r, hu = texture(uDet, uv + vec2(0.,e.y)*2.).r;
+  vec2 gN = (vec2(dl-dr, dd-du)*16. + vec2(Dl-Dr, Dd-Du)*5. + vec2(hl-hr, hd-hu)*3.) * mix(.35, 1., inner);
   vec3 N = normalize(vec3(gN, 1.));
   // 凹处自然变暗（眼窝、衣褶、手臂和身体之间）
   float ring = 0.;
   for (int k = 0; k < 8; k++) { float a = float(k)*.785; ring += texture(uSD, uv + vec2(cos(a),sin(a))*e*9.).r; }
-  float cav = clamp((ring/8. - sd.r)*9., 0., 1.);
+  float cav = clamp((ring/8. - sd.r)*9. + (.5 - texture(uDet, uv).r)*1.6, 0., 1.);
   float ao = 1. - cav*.45*inner;
   float ml = texture(uSD, uv - vec2(e.x,0.)*2.).g, mr = texture(uSD, uv + vec2(e.x,0.)*2.).g;
   float mdn = texture(uSD, uv - vec2(0.,e.y)*2.).g, mup = texture(uSD, uv + vec2(0.,e.y)*2.).g;
@@ -485,7 +490,7 @@ void main(){
   float edgeW = 1. - smoothstep(.0, .14, sd.a);
   float side = max(dot(outward, -uViewL.xy*1.8 + L.xy*.4), 0.);
   vec3 rimCol = mix(vec3(1.,.93,.82), vec3(.55,.75,1.4), uNight) * mix(vec3(1.), vec3(1.3,.75,.45), uDusk);
-  col += rimCol * edgeW * (.05 + .7*side) * uRim * (.35 + .65*length(uViewL.xy)*2.2);
+  col += rimCol * edgeW * (.02 + .6*side) * uRim * (.35 + .65*length(uViewL.xy)*2.2);
 
   if (uElem == 1) {
     float fl = .7 + .3*sin(uTime*9.) * sin(uTime*5.3+1.);
@@ -499,8 +504,10 @@ void main(){
   col += alb * uFlash * vec3(1.7,1.8,2.3);
   col += rh * .25 * (col + .05);
   if (uShell > 0.) {
+    // 厚度侧面：用柔化后的颜色，一层层看不出重影，像卡片立牌的切边
     float k = uShell / uShellN;
-    col = alb * (uAmbCol*.42 + uLightCol*.2) * (.85 - .3*k);
+    vec3 sideA = texture(uArtBlur, uv).rgb;
+    col = sideA * (uAmbCol*.4 + uLightCol*.18) * (.8 - .25*k);
   }
   gl_FragColor = vec4(col, smoothstep(.2, .6, m));
 }`;

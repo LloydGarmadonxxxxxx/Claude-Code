@@ -146,11 +146,14 @@ export class CardScene {
       fragmentShader: `uniform vec2 uTilt; uniform vec3 uCol; uniform float uTime; varying vec2 vUv;
         float sdb(vec2 p, vec2 b, float r){ vec2 q=abs(p)-b+r; return length(max(q,0.))+min(max(q.x,q.y),0.)-r; }
         void main(){ vec2 p = vUv - .5; float r = length(p*vec2(1.,.8));
-          vec3 c = mix(uCol*.55, vec3(.012,.013,.02), smoothstep(.0, .55, r));
-          c += uCol*.08*exp(-r*5.);
+          // 影棚：顶上一盏柔光，往四周自然衰减到近黑
+          vec2 q = p - vec2(0., .1); float rr = length(q*vec2(.9,.75));
+          vec3 c = mix(uCol*.5, vec3(.008,.008,.01), smoothstep(.0, .6, rr));
+          c += uCol*.06*exp(-rr*6.);
+          c *= .92 + .08*smoothstep(.5, -.5, p.y);
           vec2 sp = p - vec2(-uTilt.x*.03 + .02, uTilt.y*.03 - .035);
-          float sh = smoothstep(.09, -.03, sdb(sp*vec2(1.,1.), vec2(.17,.24), .02));
-          c *= 1. - sh*.65;
+          float sh = smoothstep(.14, -.05, sdb(sp*vec2(1.,1.), vec2(.17,.24), .03));
+          c *= 1. - sh*.6;
           float g = fract(sin(dot(vUv*vec2(1271.1, 913.3), vec2(12.9898,78.233)))*43758.5453);
           c += (g-.5)*.012;
           gl_FragColor = vec4(c, 1.); }`,
@@ -177,7 +180,7 @@ export class CardScene {
       this.frameMat = this.mat(S.FRAME_VERT, S.FRAME_FRAG, {
         uH: { value: null }, uTexel: { value: new THREE.Vector2(1 / TW, 1 / TH) }, uMat: { value: 0 }, uTint: { value: new THREE.Vector3() }, uFoilCol: { value: new THREE.Vector3() },
         uGold: { value: 0 }, uGlow: { value: 0 }, uBurn: { value: 0 }, uFoil: { value: 0 }, uSweep: { value: 0 }, uDisp: { value: 0 }, uLift: { value: 0 }, uBack: { value: 0 },
-        uRuneCol: { value: new THREE.Vector3() }, uFoilType: { value: 0 }, uFoilAngle: { value: new THREE.Vector2(.5, .3) }, uArt: { value: this.blank }, uSD: { value: this.blank },
+        uRuneCol: { value: new THREE.Vector3() }, uFoilType: { value: 0 }, uFoilAngle: { value: new THREE.Vector2(.5, .3) }, uArt: { value: this.blank }, uSD: { value: this.blank }, uWinB: { value: WIN.v0 + .03 },
       });
       this.backMat = this.frameMat.clone();
       Object.assign(this.backMat.uniforms, this.U);
@@ -216,7 +219,7 @@ export class CardScene {
     if (video) { art.colorSpace = THREE.SRGBColorSpace; art.minFilter = THREE.LinearFilter; art.generateMipmaps = false; }
     this.texs = {
       art, artBlur: canvasTex(res.artBlur), bg: canvasTex(res.bg), bgBlur: canvasTex(res.bgBlur),
-      sd: dataTex({ data: res.subjData, w: LW, h: LH }), bgd: dataTex({ data: res.bgDepth, w: res.bgW, h: res.bgH }, false),
+      sd: dataTex({ data: res.subjData, w: LW, h: LH }), det: dataTex({ data: res.detData, w: LW, h: LH }), bgd: dataTex({ data: res.bgDepth, w: res.bgW, h: res.bgH }, false),
       still: video ? canvasTex(res.art) : null,
     };
     this.texs.art.anisotropy = 8;
@@ -243,7 +246,7 @@ export class CardScene {
     // 主体层 + 厚度壳层 + 破框
     const sGeo = new THREE.PlaneGeometry(1, 1, sx, sy);
     const mkSubj = (shell, brk) => this.mat(S.SUBJ_VERT, S.SUBJ_FRAG, {
-      uSD: { value: tx.sd }, uArt: { value: tx.art }, uArtBlur: { value: tx.artBlur }, uWin: { value: this.winTex || this.blank },
+      uSD: { value: tx.sd }, uDet: { value: tx.det }, uArt: { value: tx.art }, uArtBlur: { value: tx.artBlur }, uWin: { value: this.winTex || this.blank },
       uArtXf: { value: new THREE.Vector4(...this.artXf) }, uPush: { value: .02 }, uSway: { value: 1 }, uShell: { value: shell }, uShellStep: { value: .01 }, uShellN: { value: this.tier.shells },
       uRim: { value: 1 }, uBreak: { value: brk }, uWinBottom: { value: WIN.v0 + .03 }, uA2C: { value: this.tier.msaa ? 1 : 0 },
       uEyes: { value: [new THREE.Vector4(), new THREE.Vector4()] }, uEyeOn: { value: 0 },
@@ -367,13 +370,13 @@ export class CardScene {
     this.U.uDof.value = fx.dof && (!this.art || this.art.box) ? 1 : 0;
     this.U.uShadowOn.value = fx.shadow ? 1 : 0;
     this.U.uDaynight.value = fx.daynight ? 1 : 0;
-    this.backdrop.material.uniforms.uCol.value.set(...({ none: [.34, .31, .28], fire: [.42, .28, .2], water: [.22, .28, .34], thunder: [.28, .27, .34], ice: [.27, .31, .35] }[cfg.element]));
+    this.backdrop.material.uniforms.uCol.value.set(...({ none: [.3, .29, .28], fire: [.36, .28, .23], water: [.25, .28, .31], thunder: [.28, .27, .31], ice: [.27, .29, .32] }[cfg.element]));
     if (this.subjMats) {
       const n = this.tier.shells;
       this.subjMats.forEach(m => {
         const u = m.uniforms;
         u.uPush.value = lift; u.uSway.value = fx.sway ? 1 : 0; u.uRim.value = fx.rim ? 1 : 0;
-        u.uShellStep.value = .036 / n; u.uEyeOn.value = (fx.eyes && this.eyes) ? 1 : 0;
+        u.uShellStep.value = (n >= 6 ? .036 : n >= 3 ? .03 : .022) / n; u.uEyeOn.value = (fx.eyes && this.eyes) ? 1 : 0;
         if (this.eyes) this.eyes.forEach((e, i) => u.uEyes.value[i].set(...e));
       });
       this.shellMeshes.forEach(s => s.visible = !!fx.thick);

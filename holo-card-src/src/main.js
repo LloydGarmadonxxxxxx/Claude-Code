@@ -182,13 +182,19 @@ function showBusy(t, p = null) {
   overlay.classList.toggle('spin', p == null);
 }
 async function useArt(canvasArt, opts = {}) {
-  busy = true;
+  busy = true; const dl = {};
   try {
     const res = await processArt(canvasArt, {
       depth: opts.depth, onStage: (s, p, total) => {
-        if (s === 'download2') showBusy(`第一次使用，正在下载抠图模型 ${Math.round(p * 100)}%${total ? `（约 ${Math.round(total / 1048576)}MB，之后不用再下）` : ''}`, p);
-        else if (s === 'download') showBusy(`第一次使用，正在下载立体分析模型 ${Math.round(p * 100)}%${total ? `（约 ${Math.round(total / 1048576)}MB，之后不用再下）` : ''}`, p);
-        else if (s === 'depth') showBusy('正在分析远近关系');
+        if (s === 'download' || s === 'download2') {
+          dl[s] = { p, t: total || dl[s]?.t || 0 };
+          const a = dl.download || { p: 0, t: 0 }, b = dl.download2 || { p: 0, t: 0 };
+          const T = a.t + b.t, P = T ? (a.p * a.t + b.p * b.t) / T : (a.p + b.p) / 2;
+          if (P < .999) { showBusy(`第一次使用，正在下载识别模型 ${Math.round(P * 100)}%${T ? `（约 ${Math.round(T / 1048576)}MB，之后不用再下）` : ''}`, P); return; }
+        }
+        const downloading = Object.values(dl).some(v => v.p < .999);
+        if (downloading) return;
+        if (s === 'depth') showBusy('正在分析远近关系');
         else if (s === 'mask') showBusy('正在把人物和背景分开');
         else if (s === 'fill') showBusy('正在补全人物后面的背景');
       },

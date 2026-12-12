@@ -267,6 +267,9 @@ const sleep = () => new Promise(r => setTimeout(r, 0));
 export async function processArt(artCanvas, { depth: givenDepth, onStage } = {}) {
   let d, source = 'ai';
   if (givenDepth) { d = givenDepth.w === LW ? givenDepth.d : scaleUp(givenDepth.d, givenDepth.w, givenDepth.h, LW, LH); source = 'given'; }
+  // 抠图和深度两个模型同时下载，第一次打开少等一半
+  const mattePromise = givenDepth ? Promise.resolve(null) : aiMatte(artCanvas, (p, total) => onStage?.('download2', p, total));
+  if (givenDepth) {}
   else {
     onStage?.('depth', 0);
     d = window.__depthOverride ? window.__depthOverride(artCanvas, LW, LH) : await aiDepth(artCanvas, (p, total) => onStage?.('download', p, total));
@@ -276,7 +279,7 @@ export async function processArt(artCanvas, { depth: givenDepth, onStage } = {})
   const N = LW * LH;
   const ds = new Float32Array(d); blur(ds, LW, LH, 1);
   let matte = null;
-  if (!givenDepth) matte = await aiMatte(artCanvas, (p, total) => onStage?.('download2', p, total));
+  matte = await mattePromise;
   if (matte) {
     let area = 0; for (let i = 0; i < N; i++) area += matte[i] > .5 ? 1 : 0; area /= N;
     if (area < .02 || area > .88) matte = null;   // 没有明确主体（风景）或主体占满全图：只用深度
@@ -342,13 +345,13 @@ export async function processArt(artCanvas, { depth: givenDepth, onStage } = {})
   // 大的远近（身体前后）压缩，细的起伏（五官、衣褶、身体曲线）保留并加强
   const low = new Float32Array(subD); blur(low, LW, LH, 14);
   // 快速估算的深度只是按亮度猜的，细节不可信，就不加强
-  const detGain = source === 'quick' ? 0 : 1.5;
+  const detGain = source === 'quick' ? 0 : 1;
   const detA = new Float32Array(N);
-  for (let i = 0; i < N; i++) detA[i] = Math.max(-.06, Math.min(.08, (subD[i] - low[i]) * detGain)) * Math.min(1, dist[i] / 8);
-  blur(detA, LW, LH, 2);
+  for (let i = 0; i < N; i++) detA[i] = Math.max(-.06, Math.min(.08, (subD[i] - low[i]) * detGain)) * Math.min(1, Math.max(0, (dist[i] - 4) / 16));
+  blur(detA, LW, LH, 3);
   for (let i = 0; i < N; i++) {
     const k = Math.min(1, dist[i] / vol), bulge = Math.sqrt(k * (2 - k));
-    const det = detA[i];
+    const det = 0;   // 细节只用来打光，不推动几何（推几何会让细长部分弯曲、撕裂）
     subD[i] = Math.max(t, sAvg + (low[i] - sAvg) * .6) + bulge * .08 + det;
   }
   blur(subD, LW, LH, 1);
@@ -356,6 +359,13 @@ export async function processArt(artCanvas, { depth: givenDepth, onStage } = {})
   let minX = LW, minY = LH, maxX = 0, maxY = 0, cnt = 0;
   for (let y = 0; y < LH; y++) for (let x = 0; x < LW; x++) if (subK[y * LW + x]) { cnt++; minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); }
 
+  // 细节起伏图：只给光影用
+  const detData = new Uint8Array(N * 4);
+  for (let y = 0; y < LH; y++) for (let x = 0; x < LW; x++) {
+    const i = y * LW + x, o = ((LH - 1 - y) * LW + x) * 4;
+    const v = Math.round(Math.max(0, Math.min(1, .5 + detA[i] * 5)) * 255);
+    detData[o] = v; detData[o + 1] = v; detData[o + 2] = v; detData[o + 3] = 255;
+  }
   // 打包主体数据：R 深度 G 遮罩 B 补全洞 A 离边缘距离
   const subjData = new Uint8Array(N * 4);
   for (let y = 0; y < LH; y++) for (let x = 0; x < LW; x++) {
@@ -382,9 +392,20 @@ export async function processArt(artCanvas, { depth: givenDepth, onStage } = {})
   }
   const filled = pushPull(vals, known, BW, BH, 3);
   // 原图区域保持清晰，补全区域保持平滑
+  // 补出来的地方加上和原图差不多的细颗粒，不像一块抹平的色块
+  let gs = 0, gn = 0;
+  for (let y = 1; y < BH - 1; y += 3) for (let x = 1; x < BW - 1; x += 3) {
+    const i = y * BW + x; if (!known[i] || !known[i + 1]) continue;
+    const a = vals[i * 3] + vals[i * 3 + 1] + vals[i * 3 + 2], b = vals[(i + 1) * 3] + vals[(i + 1) * 3 + 1] + vals[(i + 1) * 3 + 2];
+    gs += (a - b) * (a - b) / 9; gn++;
+  }
+  const grain = Math.min(14, Math.sqrt(gs / Math.max(1, gn)) * .5);
   const out = bg.createImageData(BW, BH);
+  let seed = 7;
   for (let i = 0; i < BW * BH; i++) {
-    out.data[i * 4] = filled[i * 3]; out.data[i * 4 + 1] = filled[i * 3 + 1]; out.data[i * 4 + 2] = filled[i * 3 + 2]; out.data[i * 4 + 3] = 255;
+    seed = (seed * 16807) % 2147483647;
+    const nz = known[i] ? 0 : ((seed / 2147483647) - .5) * 2 * grain;
+    out.data[i * 4] = filled[i * 3] + nz; out.data[i * 4 + 1] = filled[i * 3 + 1] + nz; out.data[i * 4 + 2] = filled[i * 3 + 2] + nz; out.data[i * 4 + 3] = 255;
   }
   bg.putImageData(out, 0, 0);
   // 外延区域再柔化，避免拉丝
@@ -426,7 +447,7 @@ export async function processArt(artCanvas, { depth: givenDepth, onStage } = {})
 
   onStage?.('done', 1);
   return {
-    art: subjArt, artBlur, bg: ext, bgBlur, subjData, bgDepth, bgW: PW, bgH: PH,
+    art: subjArt, artBlur, bg: ext, bgBlur, subjData, detData, bgDepth, bgW: PW, bgH: PH,
     threshold: t, avgSubj: sAvg, depthSource: source, matte: !!matte,
     box: cnt ? { u0: minX / LW, u1: maxX / LW, v0: 1 - maxY / LH, v1: 1 - minY / LH } : null
   };
