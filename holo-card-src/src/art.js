@@ -112,110 +112,108 @@ export function frameTexture(cfg) {
   h.lineJoin = 'round'; h.lineCap = 'round';
   const win = windowPoints(style);
   const R = 34;
+  const both = (fn) => { fn(h, gray(.62)); fn(fo, '#fff'); };   // 烫印：微微凸起 + 金属箔
 
-  // 外缘：抬起的边条 + 内侧刻槽
-  for (let i = 0; i < 6; i++) { h.strokeStyle = gray(.62 + i * .05); h.lineWidth = 22 - i * 3.2; rrect(h, 12, 12, TW - 24, TH - 24, R); h.stroke(); }
-  gr.lineWidth = 4; rrect(gr, 38, 38, TW - 76, TH - 76, R - 12); gr.stroke();
+  // 外缘：一道圆润的倒角
+  for (let i = 0; i < 8; i++) { h.strokeStyle = gray(.5 + i * .017); h.lineWidth = 26 - i * 3; rrect(h, 12, 12, TW - 24, TH - 24, R); h.stroke(); }
+  // 双细线边框（烫印）
+  both((c, col) => { c.strokeStyle = col; c.lineWidth = 2.4; rrect(c, 40, 40, TW - 80, TH - 80, R - 14); c.stroke(); });
+  both((c, col) => { c.strokeStyle = col; c.lineWidth = 1.2; rrect(c, 50, 50, TW - 100, TH - 100, R - 20); c.stroke(); });
 
-  // 名字条
-  const ny0 = Y(NAME.v1), ny1 = Y(NAME.v0), nx0 = X(.06), nx1 = X(.94);
-  h.fillStyle = gray(.68); rrect(h, nx0, ny0, nx1 - nx0, ny1 - ny0, 18); h.fill();
-  h.strokeStyle = gray(.85); h.lineWidth = 6; h.stroke();
-  // 信息框（下沉）
-  const iy0 = Y(INFO.v1), iy1 = Y(INFO.v0), ix0 = X(.07), ix1 = X(.93);
-  h.fillStyle = gray(.36); rrect(h, ix0, iy0, ix1 - ix0, iy1 - iy0, 20); h.fill();
-  h.strokeStyle = gray(.82); h.lineWidth = 8; h.stroke();
-  gr.lineWidth = 3; rrect(gr, ix0 + 14, iy0 + 14, ix1 - ix0 - 28, iy1 - iy0 - 28, 12); gr.stroke();
+  // 信息区、名字区：极浅的下沉，边缘柔和
+  const ny0 = Y(NAME.v1), ny1 = Y(NAME.v0), nx0 = X(.07), nx1 = X(.93);
+  const iy0 = Y(INFO.v1), iy1 = Y(INFO.v0), ix0 = X(.08), ix1 = X(.92);
 
-  // 窗口边：凸起的镶边
-  for (let i = 0; i < 5; i++) { h.strokeStyle = gray(.66 + i * .07); h.lineWidth = 34 - i * 6; pathPts(h, win); h.stroke(); }
-  gr.lineWidth = 3.5; pathPts(gr, win); gr.save(); gr.lineWidth = 30; gr.globalCompositeOperation = 'source-over'; gr.restore();
-  // 烫金细线（SR 以上）
-  if (rarity === 'SR' || rarity === 'SSR') { fo.lineWidth = 5; pathPts(fo, win); fo.stroke(); }
+  // 窗口：一圈细的凸起镶边 + 外侧一条烫印细线
+  for (let i = 0; i < 4; i++) { h.strokeStyle = gray(.56 + i * .03); h.lineWidth = 20 - i * 4.5; pathPts(h, win); h.stroke(); }
+  gr.lineWidth = 2; pathPts(gr, win); gr.stroke();
+  const winOut = win.map(([u, vv]) => [.5 + (u - .5) * 1.032, .575 + (vv - .575) * 1.022]);
+  both((c, col) => { c.strokeStyle = col; c.lineWidth = 1.6; pathPts(c, winOut); c.stroke(); });
 
-  // 风格装饰
+  // 风格：只在角上留一点克制的装饰
+  const diamond = (c, cx, cy, r) => { c.beginPath(); c.moveTo(cx, cy - r); c.lineTo(cx + r * .62, cy); c.lineTo(cx, cy + r); c.lineTo(cx - r * .62, cy); c.closePath(); c.fill(); };
   if (style === 'classic') {
-    const corners = [[90, 95, 1], [TW - 90, 95, -1], [90, TH - 95, -1], [TW - 90, TH - 95, 1]];
-    gr.lineWidth = 6; h.strokeStyle = gray(.8); h.lineWidth = 12;
-    corners.forEach(([cx, cy, d]) => {
-      spiral(h, cx, cy, 34, 1.6, d, 0); spiral(gr, cx, cy, 34, 1.6, d, 0);
-      spiral(gr, cx + (cx < TW / 2 ? 56 : -56), cy, 18, 1.2, -d, Math.PI);
-      spiral(gr, cx, cy + (cy < TH / 2 ? 58 : -58), 18, 1.2, -d, Math.PI / 2);
+    const corners = [[76, 76, 1, 1], [TW - 76, 76, -1, 1], [76, TH - 76, 1, -1], [TW - 76, TH - 76, -1, -1]];
+    corners.forEach(([cx, cy, dx, dy]) => {
+      both((c, col) => {
+        c.fillStyle = col; c.strokeStyle = col; diamond(c, cx, cy, 9);
+        c.lineWidth = 1.4; c.beginPath(); c.moveTo(cx + dx * 16, cy); c.lineTo(cx + dx * 70, cy); c.moveTo(cx, cy + dy * 16); c.lineTo(cx, cy + dy * 70); c.stroke();
+        c.beginPath(); c.arc(cx + dx * 78, cy, 2.6, 0, 7); c.arc(cx, cy + dy * 78, 2.6, 0, 7); c.fill();
+      });
     });
-    // 拱顶两侧卷草
-    const ay = Y(WIN.v1 - .03);
-    [[X(.17), 1], [X(.83), -1]].forEach(([ax, d]) => { gr.lineWidth = 5; spiral(gr, ax, ay - 20, 26, 1.4, d, Math.PI); h.lineWidth = 10; spiral(h, ax, ay - 20, 26, 1.4, d, Math.PI); });
-    // 侧边珠粒
-    h.fillStyle = gray(.92);
-    for (let i = 0; i < 9; i++) { const yy = Y(WIN.v0 + .05 + i * .065); [X(.036), X(.964)].forEach(xx => { h.beginPath(); h.arc(xx, yy, 6, 0, 7); h.fill(); }); }
   } else if (style === 'scifi') {
-    gr.lineWidth = 4;
-    const paths = [[[.03, .3], [.03, .5], [.05, .52], [.05, .7], [.03, .72], [.03, .86]], [[.97, .3], [.97, .45], [.95, .47], [.95, .66], [.97, .68], [.97, .86]],
-      [[.2, .978], [.26, .985], [.74, .985], [.8, .978]], [[.2, .025], [.3, .018], [.7, .018], [.8, .025]]];
-    paths.forEach(p => { gr.beginPath(); p.forEach(([u, vv], i) => i ? gr.lineTo(X(u), Y(vv)) : gr.moveTo(X(u), Y(vv))); gr.stroke(); p.forEach(([u, vv]) => { gr.beginPath(); gr.arc(X(u), Y(vv), 5, 0, 7); gr.fill(); }); });
-    // 六角螺栓
-    h.fillStyle = gray(.9); h.strokeStyle = gray(.4); h.lineWidth = 3;
-    [[.035, .035], [.965, .035], [.035, .965], [.965, .965], [.5, .253], [.035, .25], [.965, .25]].forEach(([u, vv]) => {
-      h.beginPath(); for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3 + Math.PI / 6; h.lineTo(X(u) + Math.cos(a) * 15, Y(vv) + Math.sin(a) * 15); } h.closePath(); h.fill(); h.stroke();
+    both((c, col) => {
+      c.strokeStyle = col; c.lineWidth = 1.6;
+      [[1, 1], [-1, 1], [1, -1], [-1, -1]].forEach(([dx, dy]) => {
+        const cx = dx > 0 ? 70 : TW - 70, cy = dy > 0 ? 70 : TH - 70;
+        c.beginPath(); c.moveTo(cx, cy + dy * 60); c.lineTo(cx, cy + dy * 14); c.lineTo(cx + dx * 14, cy); c.lineTo(cx + dx * 60, cy); c.stroke();
+      });
     });
-    // 刻度条
-    for (let i = 0; i < 24; i++) { gr.lineWidth = 2; const yy = Y(.3 + i * .023); gr.beginPath(); gr.moveTo(X(.013), yy); gr.lineTo(X(i % 4 ? .022 : .028), yy); gr.stroke(); gr.beginPath(); gr.moveTo(X(.987), yy); gr.lineTo(X(i % 4 ? .978 : .972), yy); gr.stroke(); }
-  } else {
-    gr.lineWidth = 2.5; rrect(gr, 26, 26, TW - 52, TH - 52, R - 8); gr.stroke();
-    h.fillStyle = gray(.85);
-    [[.5, .894], [.5, .252]].forEach(([u, vv]) => { h.beginPath(); h.arc(X(u), Y(vv), 7, 0, 7); h.fill(); });
+    gr.lineWidth = 1.2;
+    for (let i = 0; i < 16; i++) { const yy = Y(.34 + i * .03); [[X(.024), X(i % 4 ? .03 : .036)], [X(.976), X(i % 4 ? .97 : .964)]].forEach(([a, b2]) => { gr.beginPath(); gr.moveTo(a, yy); gr.lineTo(b2, yy); gr.stroke(); }); }
   }
 
-  // 符文（左右两侧竖排）
-  ru.lineWidth = 3.4; h.lineWidth = 4; h.strokeStyle = gray(.3);
-  const rs = 13, rx = [X(.036), X(.964)];
-  if (style !== 'classic') { rx[0] = X(.04); rx[1] = X(.96); }
+  // 符文：只在信息区下方留一行很小的，夜里才会亮
+  ru.lineWidth = 2.2;
   let seed = (name || '').split('').reduce((a, c) => a + c.charCodeAt(0), 7);
-  for (let i = 0; i < 12; i++) {
-    const yy = Y(.82 - i * .047);
-    rx.forEach((xx, k) => { const s = seed + i * 3 + k * 101; if (style === 'classic' && i % 2 === 0) return; rune(ru, xx, yy, rs, s); rune(h, xx, yy, rs, s); });
-  }
-  // 信息框两侧小符文
-  for (let i = 0; i < 4; i++) { const s = seed + 500 + i; rune(ru, X(.1) + i * 26, Y(.06), 9, s); rune(ru, X(.9) - i * 26, Y(.06), 9, s + 50); }
+  for (let i = 0; i < 7; i++) { const x = TW / 2 + (i - 3) * 34; rune(ru, x, Y(.021), 8, seed + i * 5); }
 
   // ---------- 文字 ----------
-  const nameFont = `900 64px "Noto Serif SC", "Songti SC", "STSong", serif`;
-  const cy = (ny0 + ny1) / 2 + 2;
-  const drawBoth = (fn) => { fn(h, gray(.97)); fn(fo, '#fff'); };
-  // 稀有度星星
-  const stars = { N: 1, R: 2, SR: 3, SSR: 4 }[rarity] || 1;
-  drawBoth((c, col) => { c.fillStyle = col; for (let i = 0; i < stars; i++) star(c, nx0 + 40 + i * 30, cy, 13); });
-  // 名字
-  drawBoth((c, col) => {
-    c.fillStyle = col; c.font = nameFont; c.textAlign = 'center'; c.textBaseline = 'middle';
-    let fs = 64; c.font = nameFont.replace('64px', fs + 'px');
-    while (c.measureText(name).width > (nx1 - nx0) - 280 && fs > 34) { fs -= 2; c.font = nameFont.replace('64px', fs + 'px'); }
-    c.fillText(name, TW / 2, cy + 2);
+  const cy = (ny0 + ny1) / 2 + 4;
+  const spaced = (c, text, x, y, sp) => {
+    const chars = [...text]; const ws = chars.map(ch => c.measureText(ch).width);
+    const total = ws.reduce((a, b2) => a + b2, 0) + sp * (chars.length - 1);
+    let xx = x - (c.textAlign === 'center' ? total / 2 : c.textAlign === 'right' ? total : 0);
+    const al = c.textAlign; c.textAlign = 'left';
+    chars.forEach((ch, i) => { c.fillText(ch, xx, y); xx += ws[i] + sp; });
+    c.textAlign = al; return total;
+  };
+  // 名字：宋体、字距拉开
+  const nameFont = fs => `700 ${fs}px "Noto Serif SC", "Songti SC", "STSong", serif`;
+  both((c, col) => {
+    c.fillStyle = col; c.textAlign = 'center'; c.textBaseline = 'middle';
+    let fs = 52, sp = fs * .16; c.font = nameFont(fs);
+    const w = t => [...t].reduce((a, ch) => a + c.measureText(ch).width, 0) + sp * ([...t].length - 1);
+    while (w(name) > (nx1 - nx0) - 300 && fs > 30) { fs -= 2; sp = fs * .12; c.font = nameFont(fs); }
+    spaced(c, name, TW / 2, cy, sp);
   });
-  // 元素图标
-  drawBoth((c, col) => { c.fillStyle = col; c.strokeStyle = col; c.lineWidth = .16; const k = drawElementIcon(c, element, nx1 - 50, cy, 24); c[k](); });
-  // 描述
-  h.fillStyle = gray(.62); h.font = `500 31px "Noto Serif SC", serif`; h.textAlign = 'left'; h.textBaseline = 'top';
-  const lines = wrapText(h, desc || '', ix1 - ix0 - 90);
-  fo.fillStyle = 'rgb(150,150,150)'; fo.font = h.font; fo.textAlign = 'left'; fo.textBaseline = 'top';
-  lines.forEach((l, i) => { h.fillText(l, ix0 + 44, iy0 + 36 + i * 44); fo.fillText(l, ix0 + 44, iy0 + 36 + i * 44); });
-  // 数值
+  // 名字两侧：细线收尾
+  both((c, col) => {
+    c.strokeStyle = col; c.fillStyle = col; c.lineWidth = 1.2;
+    c.font = nameFont(52);
+    [[nx0 + 18, nx0 + 118], [nx1 - 118, nx1 - 18]].forEach(([a, b2]) => { c.beginPath(); c.moveTo(a, cy); c.lineTo(b2, cy); c.stroke(); });
+  });
+  // 左上：稀有度字样；右上：元素记号
+  // 描述：细字，居中
+  h.font = `500 29px "Noto Serif SC", serif`; h.textAlign = 'center'; h.textBaseline = 'top';
+  const lines = wrapText(h, desc || '', ix1 - ix0 - 120).slice(0, 2);
+  fo.font = h.font; fo.textAlign = 'center'; fo.textBaseline = 'top';
+  h.fillStyle = gray(.55); fo.fillStyle = 'rgb(180,180,180)';
+  const dy0 = iy1 - 96, top0 = iy0 + (dy0 - iy0) / 2 - lines.length * 23 + 4;
+  lines.forEach((l, i) => { const yy = top0 + i * 46; spaced(h, l, TW / 2, yy, 3); spaced(fo, l, TW / 2, yy, 3); });
+  // 分隔：中间一个小菱形
+  const dy = iy1 - 96;
+  both((c, col) => {
+    c.strokeStyle = col; c.fillStyle = col; c.lineWidth = 1.1;
+    c.beginPath(); c.moveTo(ix0 + 70, dy); c.lineTo(TW / 2 - 20, dy); c.moveTo(TW / 2 + 20, dy); c.lineTo(ix1 - 70, dy); c.stroke();
+    if (element === 'none') diamond(c, TW / 2, dy, 6); else { c.lineWidth = .14; const k = drawElementIcon(c, element, TW / 2, dy, 10); c[k](); c.lineWidth = 1.1; }
+  });
+  // 数值与编号：小号罗马体，字距拉开
   const sy = iy1 - 52;
-  drawBoth((c, col) => {
+  both((c, col) => {
     c.fillStyle = col; c.textBaseline = 'middle';
-    c.font = `900 30px "Noto Serif SC", serif`; c.textAlign = 'left';
-    c.fillText('攻', ix0 + 44, sy); c.fillText('守', ix0 + 250, sy);
-    c.font = `700 44px "Cinzel", "Times New Roman", serif`;
-    c.fillText(String(atk), ix0 + 88, sy + 2); c.fillText(String(def), ix0 + 294, sy + 2);
-    c.font = `700 25px "Cinzel", "Times New Roman", serif`; c.textAlign = 'right';
-    c.fillText(serial, ix1 - 40, sy + 2);
+    c.font = `600 17px "Cinzel", serif`; c.textAlign = 'left';
+    let x = ix0 + 70; x += spaced(c, 'ATK', x, sy, 4) + 14;
+    c.font = `700 30px "Cinzel", serif`; x += spaced(c, String(atk), x, sy + 1, 3) + 40;
+    c.font = `600 17px "Cinzel", serif`; x += spaced(c, 'DEF', x, sy, 4) + 14;
+    c.font = `700 30px "Cinzel", serif`; spaced(c, String(def), x, sy + 1, 3);
+    c.font = `600 18px "Cinzel", serif`; c.textAlign = 'right';
+    spaced(c, serial.replace(/\s/g, ''), ix1 - 70, sy + 1, 3);
   });
-  h.strokeStyle = gray(.75); h.lineWidth = 3; h.beginPath(); h.moveTo(ix0 + 40, sy - 34); h.lineTo(ix1 - 40, sy - 34); h.stroke();
 
-  return pack(H, G, B, A, 1.1);
+  return pack(H, G, B, A, 1.2);
 }
 
-// ---------- 卡背 ----------
 export function backTexture(rarity) {
   const H = mk(), G = mk(), B = mk(), A = mk();
   const h = H.getContext('2d'), gr = G.getContext('2d'), fo = B.getContext('2d'), ru = A.getContext('2d');

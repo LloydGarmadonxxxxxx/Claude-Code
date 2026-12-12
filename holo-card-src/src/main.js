@@ -8,17 +8,17 @@ import * as THREE from 'three';
 // ---------------- 选项 ----------------
 const OPT = {
   rarity: { label: '稀有度', items: [['N', 'N 普通'], ['R', 'R 稀有'], ['SR', 'SR 史诗'], ['SSR', 'SSR 传说']], w: [50, 30, 15, 5] },
-  material: { label: '材质', items: [['holo', '镭射'], ['metal', '金属浮雕'], ['matte', '磨砂黑'], ['crystal', '透明水晶']] },
+  material: { label: '材质', items: [['matte', '黑金'], ['holo', '珠光'], ['metal', '古金拉丝'], ['crystal', '水晶']] },
   style: { label: '卡框', items: [['classic', '古典'], ['scifi', '科幻'], ['minimal', '极简']] },
   element: { label: '元素', items: [['none', '无'], ['fire', '火'], ['water', '水'], ['thunder', '雷'], ['ice', '冰']] },
-  foilPattern: { label: '暗纹', items: [['stars', '星空'], ['ice', '碎冰'], ['scales', '鳞片'], ['waves', '波纹']] },
-  weather: { label: '天气', items: [['clear', '晴'], ['rain', '雨']], w: [72, 28] },
+  foilPattern: { label: '暗纹', items: [['guilloche', '扭索纹'], ['waves', '波纹'], ['stars', '星空'], ['ice', '碎冰'], ['scales', '鳞片']] },
+  weather: { label: '天气', items: [['clear', '晴'], ['rain', '雨']], w: [85, 15] },
 };
 const FX = [
   ['breakout', '破框而出'], ['thick', '人物厚度'], ['shadow', '真实投影'], ['rim', '轮廓光'],
-  ['dof', '景深变焦'], ['daynight', '倾斜换时间'], ['beam', '体积光'], ['dust', '浮尘'],
+  ['dof', '背景虚化'], ['daynight', '倾斜换时间'], ['beam', '体积光'], ['dust', '浮尘'],
   ['sway', '微动'], ['eyes', '眼睛跟随'], ['glass', '玻璃覆膜'], ['sweep', '扫光'],
-  ['foil', '镭射暗纹'], ['dispersion', '彩虹色散'], ['gold', '流金刻纹'], ['runes', '夜光符文'],
+  ['foil', '隐纹'], ['dispersion', '虹彩色散'], ['gold', '金丝镶嵌'], ['runes', '夜光符文'],
   ['burn', '燃烧边缘'], ['ripple', '触摸涟漪'],
 ];
 const ELC = { fire: '炎焰赤烬煌', water: '澜潮汐渊漪', thunder: '雷霆震鸣电', ice: '霜雪凛晶寒', none: '星月光风灵' };
@@ -40,33 +40,38 @@ const stat = r => { const [a, b] = STAT[r]; return a + Math.round(Math.random() 
 const label = (k, v) => OPT[k].items.find(i => i[0] === v)?.[1] || v;
 
 function rollName(el) { return pick([...ELC[el]]) + pick(['翼', '影', '羽', '歌', '刃', '瞳', '冠', '魂']) + '·' + pick(NOUN); }
+// 克制：基础质感每张都有，点睛效果按稀有度只挑一两个
 function rollFx(r) {
   const p = (x) => Math.random() < x;
-  return {
-    breakout: r === 'SSR' || (r === 'SR' && p(.5)) || (r === 'R' && p(.12)),
-    burn: (r === 'SSR' && p(.6)) || (r === 'SR' && p(.2)),
-    thick: true, shadow: true, rim: true, dof: p(.85), daynight: p(.8), beam: p(.75), dust: true, sway: true, eyes: true,
-    glass: true, sweep: true, foil: r !== 'N' || p(.5), dispersion: r !== 'N' || p(.4), gold: r !== 'N' || p(.3), runes: p(.75), ripple: true,
+  const fx = {
+    breakout: r === 'SSR' || (r === 'SR' && p(.4)),
+    burn: r === 'SSR' && p(.08),
+    thick: true, shadow: true, rim: true, dof: true, sway: true, eyes: true, glass: true, ripple: true,
+    sweep: p(.7), daynight: false, beam: false, dust: false, foil: false, dispersion: false, gold: false, runes: false,
   };
+  const accents = ['foil', 'foil', 'gold', 'gold', 'dust', 'beam', 'daynight', 'runes', 'dispersion'];
+  const n = { N: p(.5) ? 1 : 0, R: 1, SR: p(.5) ? 2 : 1, SSR: 2 }[r];
+  for (let i = 0; i < n; i++) fx[pick(accents)] = true;
+  return fx;
 }
 
 const state = {
   mode: 'random', locks: new Set(),
   cfg: {
-    rarity: 'SSR', material: 'holo', style: 'classic', element: 'none', foilPattern: 'stars', weather: 'clear',
+    rarity: 'SSR', material: 'matte', style: 'classic', element: 'none', foilPattern: 'guilloche', weather: 'clear',
     name: '星翼·守望者', desc: DESC.none[0], atk: 3200, def: 2650, serial: 'No.007 / 050',
     fx: Object.fromEntries(FX.map(([k]) => [k, true])),
   },
 };
-state.cfg.fx.burn = false;
+Object.assign(state.cfg.fx, { burn: false, dust: false, beam: false, daynight: false, runes: false, dispersion: false });
 
 function roll(all = false) {
   const c = state.cfg, L = all ? new Set() : state.locks;
   if (!L.has('rarity')) c.rarity = wpick(OPT.rarity.items, OPT.rarity.w);
-  if (!L.has('material')) c.material = wpick(OPT.material.items, [35, 30, 15, 20]);
+  if (!L.has('material')) c.material = wpick(OPT.material.items, [32, 28, 25, 15]);
   if (!L.has('style')) c.style = wpick(OPT.style.items);
-  if (!L.has('element')) c.element = wpick(OPT.element.items, [24, 19, 19, 19, 19]);
-  if (!L.has('foilPattern')) c.foilPattern = wpick(OPT.foilPattern.items);
+  if (!L.has('element')) c.element = wpick(OPT.element.items, [44, 14, 14, 14, 14]);
+  if (!L.has('foilPattern')) c.foilPattern = wpick(OPT.foilPattern.items, [36, 22, 16, 13, 13]);
   if (!L.has('weather')) c.weather = wpick(OPT.weather.items, OPT.weather.w);
   if (!L.has('text')) { c.name = rollName(c.element); c.desc = pick(DESC[c.element]); }
   if (!L.has('stats')) { c.atk = stat(c.rarity); c.def = stat(c.rarity); }

@@ -16,13 +16,14 @@ const MAXA = THREE.MathUtils.degToRad(23);
 export const TIERS = {
   high: { pr: 2, msaa: 4, bloom: true, seg: [170, 238], shells: 6, dust: 460, fx: 520 },
   mid: { pr: 1.5, msaa: 4, bloom: true, seg: [120, 168], shells: 3, dust: 280, fx: 340 },
-  low: { pr: 1, msaa: 0, bloom: false, seg: [84, 118], shells: 2, dust: 150, fx: 200 },
+  low: { pr: 1.25, msaa: 0, bloom: false, seg: [84, 118], shells: 2, dust: 150, fx: 200 },
 };
 const lin = a => a.map(v => Math.pow(v, 2.2));
-const TINT = { N: [.9, .92, .96], R: [.62, .76, .98], SR: [.84, .7, 1.0], SSR: [1.0, .77, .36] };
-const RUNE = { none: [.35, 1, .7], fire: [1, .42, .12], water: [.2, .72, 1.1], thunder: [.65, .62, 1.3], ice: [.6, .92, 1.15] };
+const TINT = { N: [.8, .8, .79], R: [.7, .74, .79], SR: [.88, .66, .56], SSR: [.92, .74, .46] };
+const FOILC = { N: [.84, .85, .86], R: [.82, .85, .9], SR: [.95, .8, .66], SSR: [.97, .8, .5] };
+const RUNE = { none: [.55, .85, .72], fire: [.95, .55, .3], water: [.4, .7, .95], thunder: [.65, .62, .95], ice: [.65, .85, .95] };
 const ELEM = { none: 0, fire: 1, water: 2, thunder: 3, ice: 4 };
-const FOIL = { stars: 0, ice: 1, scales: 2, waves: 3 };
+const FOIL = { stars: 0, ice: 1, scales: 2, waves: 3, guilloche: 4 };
 const MAT = { holo: 0, metal: 1, matte: 2, crystal: 3 };
 
 function shape(pts) { const s = new THREE.Shape(); pts.forEach(([u, v], i) => { const x = (u - .5) * CW, y = (v - .5) * CH; i ? s.lineTo(x, y) : s.moveTo(x, y); }); s.closePath(); return s; }
@@ -114,7 +115,7 @@ export class CardScene {
     this.glassPass = null;
     if (this.glassMat) { this.glassPass = new GlassPass(this.scene, this.camera, this.glassMat); this.composer.addPass(this.glassPass); }
     this.bloom = null;
-    if (this.tier.bloom) { this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), .4, .5, .95); this.composer.addPass(this.bloom); }
+    if (this.tier.bloom) { this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), .15, .35, 1.05); this.composer.addPass(this.bloom); }
     this.composer.addPass(new OutputPass());
     if (this.art) this.buildInterior();
     this.resize();
@@ -275,7 +276,7 @@ export class CardScene {
     }
     // 浮尘（三个远近层）
     this.dust = this.points(this.tier.dust, [-.33, -.24, -.4], [.33, .36, .015], 0, STENCIL_IN);
-    this.dust.material.uniforms.uSize.value = 7; this.dust.material.uniforms.uCol.value.set(1.2, 1.1, .95);
+    this.dust.material.uniforms.uSize.value = 5; this.dust.material.uniforms.uCol.value.set(1.2, 1.1, .95);
     g.add(this.dust);
     // 元素粒子
     this.fxPts = this.points(this.tier.fx, [-.32, -.24, -.36], [.32, .36, .0], 1, STENCIL_IN);
@@ -344,7 +345,7 @@ export class CardScene {
     const tint = lin(TINT[cfg.rarity]);
     fu.uMat.value = MAT[cfg.material];
     fu.uTint.value.set(...tint);
-    fu.uFoilCol.value.set(...lin(cfg.rarity === 'N' ? [.92, .93, .97] : [1.0, .78, .4]));
+    fu.uFoilCol.value.set(...lin(cfg.material === 'matte' && (cfg.rarity === 'N' || cfg.rarity === 'R') ? [.9, .78, .55] : FOILC[cfg.rarity]));
     fu.uGold.value = fx.gold ? 1 : 0;
     fu.uBurn.value = fx.burn ? 1 : 0;
     fu.uFoil.value = fx.foil ? 1 : 0;
@@ -352,9 +353,9 @@ export class CardScene {
     fu.uDisp.value = fx.dispersion ? 1 : 0;
     fu.uRuneCol.value.set(...RUNE[cfg.element]);
     fu.uFoilType.value = FOIL[cfg.foilPattern];
-    const fa = { stars: [.55, .35], ice: [-.5, .3], scales: [.5, -.35], waves: [-.45, -.3] }[cfg.foilPattern];
+    const fa = { stars: [.55, .35], ice: [-.5, .3], scales: [.5, -.35], waves: [-.45, -.3], guilloche: [.4, .4] }[cfg.foilPattern];
     fu.uFoilAngle.value.set(...fa);
-    this.edgeMat.uniforms.uTint.value.set(...lin(cfg.material === 'matte' ? [.12, .12, .13] : cfg.rarity === 'SSR' ? [1, .78, .4] : [.85, .86, .9]));
+    this.edgeMat.uniforms.uTint.value.set(...lin(cfg.material === 'matte' ? [.1, .1, .1] : cfg.material === 'metal' ? TINT[cfg.rarity] : FOILC[cfg.rarity].map(x => x * .8)));
     const lift = fx.breakout ? .075 : .02;
     fu.uLift.value = fx.breakout ? lift + .03 : 0;
     const gu = this.glassMat.uniforms;
@@ -366,7 +367,7 @@ export class CardScene {
     this.U.uDof.value = fx.dof ? 1 : 0;
     this.U.uShadowOn.value = fx.shadow ? 1 : 0;
     this.U.uDaynight.value = fx.daynight ? 1 : 0;
-    this.backdrop.material.uniforms.uCol.value.set(...({ none: [.45, .4, .6], fire: [.75, .3, .12], water: [.15, .4, .7], thunder: [.4, .35, .8], ice: [.35, .55, .75] }[cfg.element]).map((v, i) => v * (.6 + .4 * tint[i])));
+    this.backdrop.material.uniforms.uCol.value.set(...({ none: [.34, .31, .28], fire: [.42, .28, .2], water: [.22, .28, .34], thunder: [.28, .27, .34], ice: [.27, .31, .35] }[cfg.element]));
     if (this.subjMats) {
       const n = this.tier.shells;
       this.subjMats.forEach(m => {
@@ -385,15 +386,15 @@ export class CardScene {
       this.fxPts.visible = mode > 0;
       const fp = this.fxPts.material.uniforms;
       fp.uMode.value = Math.max(mode, 0);
-      fp.uSize.value = { 1: 7, 2: 16, 3: 12, 4: 9 }[mode] || 8;
+      fp.uSize.value = { 1: 5, 2: 13, 3: 9, 4: 7 }[mode] || 6;
       fp.uCol.value.set(...({ 2: [.7, .9, 1.2], 3: [1.3, 1.4,1.6] }[mode] || [1, 1, 1]));
-      fp.uInt.value = mode === 2 ? .7 : 1;
-      const share = { 1: .75, 2: .16, 3: .55, 4: .35 }[mode] || 0;
+      fp.uInt.value = mode === 2 ? .45 : mode === 1 ? .5 : mode === 4 ? .55 : .6;
+      const share = { 1: .32, 2: .1, 3: .3, 4: .18 }[mode] || 0;
       this.fxPts.geometry.setDrawRange(0, Math.round(this.tier.fx * share));
     }
     this.embers.visible = !!fx.burn;
     this.ripplesOn = !!fx.ripple;
-    if (this.bloom) this.bloom.strength = cfg.rarity === 'SSR' ? .5 : .38;
+    if (this.bloom) this.bloom.strength = cfg.rarity === 'SSR' ? .18 : .13;
   }
 
   addRipple(cx, cy) {
@@ -440,7 +441,7 @@ export class CardScene {
     const night = THREE.MathUtils.smoothstep(tod, .55, 1);
     this.U.uDusk.value = dusk; this.U.uNight.value = night;
     const lerp3 = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
-    let lc = lerp3([1.12, 1.07, 1.0], [1.35, .74, .4], dusk); lc = lerp3(lc, [.32, .42, .78], night);
+    let lc = lerp3([1.08, 1.03, .95], [1.25, .78, .48], dusk); lc = lerp3(lc, [.32, .42, .78], night);
     let ac = lerp3([.66, .7, .8], [.55, .42, .52], dusk); ac = lerp3(ac, [.14, .18, .32], night);
     this.U.uLightCol.value.set(...lc); this.U.uAmbCol.value.set(...ac);
     // 夜光
@@ -451,9 +452,9 @@ export class CardScene {
     // 光束随天色
     if (this.beams) {
       const bc = lerp3(lerp3([1, .92, .75], [1.3, .62, .3], dusk), [.45, .6, 1.1], night);
-      const bi = this.beamOn ? (.22 + dusk * .18 - night * .08) : 0;
+      const bi = this.beamOn ? (.11 + dusk * .08 - night * .04) : 0;
       this.beams.forEach(b => { b.uniforms.uCol.value.set(...bc); b.uniforms.uInt.value = bi; });
-      this.dust.material.uniforms.uCol.value.set(...bc.map(v => v * 1.1));
+      this.dust.material.uniforms.uCol.value.set(...bc.map(v => v * .42));
     }
     // 闪电
     if (cfg.element === 'thunder' && this.bolt) {

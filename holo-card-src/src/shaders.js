@@ -29,12 +29,12 @@ vec3 rainbowD(float t, float d){ return vec3(rainbow(t-d).r, rainbow(t).g, rainb
 
 vec3 envProc(vec3 d){
   float y = d.y;
-  vec3 c = mix(vec3(.012,.014,.02), vec3(.16,.18,.23), smoothstep(-.4, .9, y));
+  vec3 c = mix(vec3(.010,.010,.012), vec3(.11,.105,.10), smoothstep(-.5, .95, y));
   float sb = max(dot(d, normalize(vec3(-.55,.55,.65))),0.);
-  c += vec3(2.6,2.45,2.3) * pow(sb, 110.) + vec3(.5,.48,.45) * pow(sb, 14.);
-  c += vec3(1.1,1.2,1.5) * pow(max(dot(d, normalize(vec3(.7,.25,.6))),0.), 22.);
-  c += vec3(.9,.55,.3) * pow(max(dot(d, normalize(vec3(.1,-.6,.8))),0.), 10.) * .6;
-  c += vec3(.25) * smoothstep(.02,.0,abs(y-.05)) ;
+  c += vec3(1.7,1.6,1.45) * pow(sb, 60.) + vec3(.34,.32,.29) * pow(sb, 9.);
+  c += vec3(.42,.45,.5) * pow(max(dot(d, normalize(vec3(.75,.2,.6))),0.), 14.);
+  c += vec3(.35,.24,.15) * pow(max(dot(d, normalize(vec3(.1,-.6,.8))),0.), 6.) * .5;
+  c += vec3(.06) * smoothstep(.06,.0,abs(y-.05));
   return c * mix(vec3(1.), uLightCol*.9+.1, .6);
 }
 vec3 env(vec3 d){
@@ -104,6 +104,13 @@ vec2 foilPat(vec2 uv, int type){
     float d = length((f-vec2(.5,.0))*vec2(1.,1.25));
     float scale = smoothstep(.62,.56,d) - smoothstep(.5,.44,d)*.7;
     return vec2(scale + .3*smoothstep(.55,.0,d), p.y*1.2 + f.y*.25);
+  } else if (type == 4) { // 扭索纹（钞票上的细线花纹）
+    vec2 q = p - vec2(.315, .5);
+    float a = atan(q.y, q.x), r = length(q);
+    float l1 = r*64. + sin(a*12.)*1.6 + sin(a*5. + r*20.)*.8;
+    float l2 = r*64. - sin(a*12.)*1.6 + sin(a*7. - r*16.)*.8;
+    float w = smoothstep(.12, .0, abs(fract(l1)-.5)-.36) + smoothstep(.12, .0, abs(fract(l2)-.5)-.36);
+    return vec2(w*.55, r*3. + a*.08);
   } else { // 波纹
     vec2 q = p - vec2(.36, .5);
     float w = fbm3(p*3.)*1.6;
@@ -172,56 +179,53 @@ void main(){
   vec3 col;
   float tv = dot(V, normalize(vWT))*1.6 + dot(V, normalize(vWB))*1.1;
 
-  if (uMat == 0) { // 镭射
-    float t = tv + uv.x*1.3 - uv.y*.8 + tx.r*1.8 + fbm3(uv*4.)*.6;
-    vec3 rb = uDisp > 0. ? rainbowD(t, .045) : rainbow(t);
-    rb = rb*rb;
-    vec3 base = vec3(.27,.28,.31) * mix(vec3(1.), uTint, .45);
-    vec3 e = env(R);
-    float band = .18 + .82*pow(.5 + .5*sin(tv*2.6 + uv.y*2.2 - uv.x*1.4), 3.);
-    col = base * (uAmbCol*.5 + uLightCol*ndl*.7) * ao + rb * (.06 + .5*band*(.3 + dot(e, vec3(.33)))) * ao + e*.5*base;
-    col += uLightCol * pow(ndh, 70.) * 1.6;
+  if (uMat == 0) { // 珠光：缎面珍珠底，只在反光里透出很淡的薄膜虹彩
+    float film = ndv*1.35 + tx.r*.9 + fbm3(uv*3.)*.35 + tv*.35;
+    vec3 rb = uDisp > 0. ? rainbowD(film, .03) : rainbow(film);
+    vec3 irid = mix(vec3(1.), rb*rb*1.6, .24);
+    vec3 alb = vec3(.05,.05,.056);
+    vec3 e = env(normalize(R + normalize(vWT)*(fbm3(uv*9.)-.5)*.12));
+    col = alb * (uAmbCol*.5 + uLightCol*(ndl*.5 + .1)) * ao + e * irid * (.09 + .3*fres) * ao;
+    col += uLightCol * irid * (pow(ndh, 40.)*.4 + pow(ndh, 7.)*.035);
   } else if (uMat == 1) { // 金属浮雕
     float brush = vnoise(vec2(uv.x*2.5, uv.y*520.))*.5 + vnoise(vec2(uv.x*6., uv.y*1300.))*.5;
     vec2 warp = vec2(fbm3(uv*vec2(2.2,1.6)+3.), fbm3(uv*vec2(1.7,2.4)+9.)) - .5;
     vec3 Rb = normalize(R + normalize(vWT)*((brush-.5)*.18 + warp.x*.55) + normalize(vWB)*warp.y*.55);
-    vec3 e = env(Rb) * .9 + .004;
+    vec3 e = env(Rb) * .68 + .003;
     vec3 alb = uTint;
-    float streak = .55 + .45*brush;
-    col = alb * (e*ao*streak + uLightCol*(pow(ndh, 90.)*3.2 + pow(ndh, 14.)*.3 + ndl*.06) + uAmbCol*.03);
-    col += alb * fres * .25;
+    float streak = .7 + .3*brush;
+    col = alb * (e*ao*ao*streak + uLightCol*(pow(ndh, 48.)*1.1 + pow(ndh, 9.)*.1 + ndl*.05) + uAmbCol*.025);
+    col += alb * fres * .1;
   } else if (uMat == 2) { // 磨砂黑
-    float grain = hash21(floor(uv*900.))*.03;
-    vec3 base = vec3(.018) + grain;
-    float sheen = pow(1.-ndv, 2.5) * .18;
-    float raised = smoothstep(.62, .8, tx.r);
-    col = base*(uAmbCol + uLightCol*ndl) + sheen*mix(vec3(.6), uTint, .6);
-    col += uLightCol * raised * pow(ndh, 45.) * .9;
-    col += env(R) * raised * .06;
+    float grain = hash21(floor(uv*900.))*.012;
+    vec3 base = vec3(.011,.0105,.01) + grain;
+    float sheen = pow(1.-ndv, 3.) * .08;
+    float raised = smoothstep(.56, .7, tx.r);
+    col = base*(uAmbCol + uLightCol*ndl) + sheen*vec3(.55,.5,.45);
+    col += uLightCol * raised * pow(ndh, 36.) * .32;
+    col += env(R) * raised * .05;
   } else { // 透明水晶
     vec2 refr = nT.xy * .045;
     vec3 art = texture(uArt, uv + refr).rgb;
     float facet = length(vec2(hL-hR, hD-hU))*10.;
-    col = art * .6 * vec3(.85,.93,1.05) * (uAmbCol*.5+.45);
-    col += env(R) * (.08 + .7*fres);
-    vec3 cr = rainbowD(tv*1.5 + uv.y*2., .06); col += cr*cr * clamp(facet, 0., 1.) * .3 + vec3(.5,.6,.7)*clamp(facet,0.,1.)*pow(ndh,4.)*.25;
-    vec2 sg = floor(uv*vec2(140.,195.)); float sp = step(.993, hash21(sg)) * pow(ndh, 8.);
-    col += sp * 4. * (.6 + .4*sin(uTime*3. + hash21(sg)*20.));
-    col += uLightCol * pow(ndh, 140.) * 3.5;
+    col = art * .42 * vec3(.9,.95,1.02) * (uAmbCol*.5+.45);
+    col += env(R) * (.05 + .55*fres);
+    vec3 cr = rainbowD(tv*1.5 + uv.y*2., .05); col += cr*cr * clamp(facet, 0., 1.) * (uDisp > 0. ? .12 : .04) + vec3(.55,.6,.65)*clamp(facet,0.,1.)*pow(ndh,6.)*.18;
+    col += uLightCol * pow(ndh, 160.) * 1.6;
   }
 
   // 信息框、名字条下沉处更暗一些，文字更清楚
   float panel = smoothstep(.43, .38, tx.r);
-  if (uMat != 2) col = mix(col, col*.32 + env(R)*.03, panel*.85);
+  if (uMat != 2) col = mix(col, col*.42 + env(R)*.02, panel*.7);
 
   // 刻槽：流金 或 暗槽
   if (tx.g > .01) {
     if (uGold > 0.) {
-      float flow = fbm(uv*vec2(12., 12.) + vec2(uTime*.18, -uTime*.33));
-      float flow2 = vnoise(uv*vec2(60.,60.) + vec2(-uTime*.9, uTime*.4));
-      vec3 goldA = vec3(1., .72, .28);
-      vec3 molten = goldA * (.45 + 1.4*flow) * (.7 + env(R)*.5) + vec3(2.2,1.5,.6)*pow(flow,3.)*1.6 + vec3(1.6,1.1,.5)*pow(flow2,6.)*1.2;
-      col = mix(col, molten, tx.g * uGold);
+      // 金丝镶嵌：抛光的实金，只靠反光显形，不自己发光
+      float shim = .92 + .08*vnoise(uv*vec2(40.,56.) + uTime*.05);
+      vec3 goldA = vec3(1., .66, .27);
+      vec3 inlay = goldA * (env(R)*.85*shim + uLightCol*(pow(ndh, 60.)*1.8 + pow(ndh, 10.)*.12) + uAmbCol*.02);
+      col = mix(col, inlay, tx.g * uGold);
     } else {
       col *= 1. - tx.g*.6;
     }
@@ -231,16 +235,15 @@ void main(){
   if (tx.b > .01) {
     vec3 fc = uFoilCol;
     vec3 e = env(R);
-    vec2 sg = floor(uv*vec2(420., 586.));
-    float spark = step(.97, hash21(sg)) * pow(ndh, 6.) * (.5+.5*sin(uTime*4.+hash21(sg)*30.));
-    vec3 foil = fc * (e*1.05 + uLightCol*pow(ndh, 55.)*4.2 + uAmbCol*.05) + spark*fc*3.5;
+    vec3 foil = fc * (e*.8 + uLightCol*(pow(ndh, 50.)*1.6 + pow(ndh, 8.)*.08) + uAmbCol*.035);
+    if (uMat == 1) foil = col * .1 + uTint * uLightCol * pow(ndh, 30.) * .15;  // 金属上改成阴刻
     col = mix(col, foil, tx.b);
   }
 
   // 夜光符文
   if (tx.a > .01) {
-    float pulse = .75 + .25*sin(uTime*1.7 + uv.y*18.);
-    col += tx.a * uRuneCol * uGlow * 2.6 * pulse;
+    float pulse = .9 + .1*sin(uTime*.7 + uv.y*6.);
+    col += tx.a * uRuneCol * uGlow * .9 * pulse;
     col = mix(col, col*.6, tx.a*(1.-uGlow)*.4);
   }
 
@@ -248,8 +251,10 @@ void main(){
   if (uFoil > 0. && (uMat == 0 || uMat == 3)) {
     vec2 fp = foilPat(uv, uFoilType);
     float vis = smoothstep(.65, .05, length(uTilt - uFoilAngle));
-    vec3 frb = rainbowD(fp.y*2. + tv, .05);
-    col += frb*frb * fp.x * (.04 + .55*vis) * uFoil * ao;
+    vec3 frb = rainbowD(fp.y*2. + tv, .04);
+    vec3 tone = mix(vec3(.55), frb*frb, uDisp > 0. ? .7 : .4);
+    col *= 1. + fp.x * .02 * uFoil;
+    col += tone * fp.x * (.004 + .045*vis) * uFoil * ao * (.4 + dot(env(R), vec3(.4)));
   }
 
   // 破框人物的影子落在卡框上
@@ -264,8 +269,8 @@ void main(){
   // 扫光
   if (uSweep > 0.) {
     float s0 = dot(uv - .5, normalize(vec2(.8, .6))) - (uTilt.x*.8 - uTilt.y*.6) + .62;
-    vec3 band = uDisp > 0. ? vec3(exp(-pow((s0-.014)*26.,2.)), exp(-pow(s0*26.,2.)), exp(-pow((s0+.014)*26.,2.))) : vec3(exp(-pow(s0*26.,2.)));
-    col += band * uSweep * .32 * uLightCol * (.4 + .6*ao);
+    vec3 band = uDisp > 0. ? vec3(exp(-pow((s0-.012)*11.,2.)), exp(-pow(s0*11.,2.)), exp(-pow((s0+.012)*11.,2.))) : vec3(exp(-pow(s0*11.,2.)));
+    col += band * uSweep * .07 * uLightCol * (.4 + .6*ao) * (uMat == 2 ? .5 : 1.);
   }
 
   // 燃烧边缘
@@ -289,8 +294,8 @@ void main(){
   vec2 uv = vP / vec2(CW, CH) + .5;
   vec3 N = normalize(vWN); vec3 V = normalize(cameraPosition - vWPos); vec3 R = reflect(-V, N);
   vec3 H = normalize(uLightW + V);
-  vec3 col = uTint * (env(R)*.8 + uLightCol*pow(max(dot(N,H),0.),40.)*2. + uAmbCol*.1);
-  col += rainbow(dot(V,N)*2. + vP.y*3.) * .08;
+  vec3 col = uTint * (env(R)*.6 + uLightCol*pow(max(dot(N,H),0.),40.)*.9 + uAmbCol*.06);
+
   if (uBurn > 0.) col *= .25;
   gl_FragColor = vec4(col, 1.);
 }`;
@@ -323,7 +328,7 @@ void main(){
   vec2 uv = vUv + off/(1.+2.*uPad);
   vec2 e = vec2(1./512., 1./700.);
   float d = texture(uBgD, uv).r;
-  float blurAmt = uDof * clamp(mix(.62, .06, uFocus) * (1.15 - d*.6), 0., 1.);
+  float blurAmt = uDof * clamp(.2 * (1.15 - d*.6), 0., .24);
   vec3 c = mix(texture(uBg, uv).rgb, texture(uBgBlur, uv).rgb, blurAmt);
   if (uVidOn > 0.5 && cuv.x > 0. && cuv.x < 1. && cuv.y > 0. && cuv.y < 1.) {
     float hole = texture(uSD, cuv, 1.5).b;
@@ -446,7 +451,7 @@ void main(){
   m *= 1. - smoothstep(.035, .07, vStr * length(uTilt) * 1.5);
   if (m < mix(.5, .04, uA2C)) discard;
   vec2 auv = uv*uArtXf.xy + uArtXf.zw;
-  float blurS = uDof * uFocus * .3;
+  float blurS = 0.;
   vec3 alb = mix(texture(uArt, auv).rgb, texture(uArtBlur, uv).rgb, blurS);
   vec2 e = vec2(1./384., 1./536.);
   float dl = texture(uSD, uv - vec2(e.x,0.)).r, dr = texture(uSD, uv + vec2(e.x,0.)).r;
@@ -566,7 +571,7 @@ void main(){
   vec2 uv = vUv;
   vec2 win = texture(uWin, uv).rg;
   vec3 nL = vec3(0., 0., 1.);
-  nL.xy += (vec2(vnoise(uv*7.), vnoise(uv*7.+9.)) - .5) * .02 * uGlass;
+  nL.xy += (vec2(vnoise(uv*5.), vnoise(uv*5.+9.)) - .5) * .006 * uGlass;
   float rh; vec2 ro = ripple(uv, rh);
   nL.xy += ro * .5;
   float dm = 0.;
@@ -582,7 +587,7 @@ void main(){
   }
   nL = normalize(nL);
   float asp = uRes.x/uRes.y;
-  vec2 roff = nL.xy * vec2(.018/asp, .018) * 1.6;
+  vec2 roff = nL.xy * vec2(.018/asp, .018) * 1.2;
   roff -= nL.xy * dm * vec2(.05/asp, .05);
   vec3 sc;
   if (uDisp > 0.) {
@@ -600,9 +605,9 @@ void main(){
   // 窗口内侧阴影（窗口有深度）
   col *= mix(.5, 1., smoothstep(.0, .55, win.g));
   vec3 e = env(R);
-  col += e * fres * .5 * uGlass + e * .035 * uGlass;
+  col += e * fres * .32 * uGlass + e * .018 * uGlass;
   float rl = max(dot(R, uLightW), 0.);
-  col += uLightCol * (pow(rl, 420.)*4. + scratches(uv)*pow(rl, 5.)*.7) * uGlass;
+  col += uLightCol * (pow(rl, 420.)*1.4 + scratches(uv)*pow(rl, 6.)*.16) * uGlass;
   if (dm > 0.) {
     col += uLightCol * pow(max(dot(R, uLightW),0.), 60.) * 2.2 * dm;
     col *= 1. - smoothstep(.55, 1., length(nL.xy)*1.6)*.25*dm;
@@ -619,8 +624,9 @@ void main(){
     vec2 fp = foilPat(uv, uFoilType);
     float vis = smoothstep(.6, .05, length(uTilt - uFoilAngle));
     float tv = dot(V, normalize(vWT))*2.2 + dot(V, normalize(vWB))*1.4;
-    vec3 rb = rainbowD(fp.y*2. + tv + uv.y, .05);
-    col += rb*rb * fp.x * (.02 + .4*vis) * uFoil;
+    vec3 rb = rainbowD(fp.y*2. + tv + uv.y, .04);
+    vec3 tone = mix(vec3(.5), rb*rb, uDisp > 0. ? .7 : .4);
+    col += tone * fp.x * (.004 + .09*vis) * uFoil;
   }
   // 整面镭射（镭射材质）
   if (uHolo > 0.) {
@@ -628,7 +634,7 @@ void main(){
     float band = smoothstep(.0, 1., sin((uv.x*1.4 + uv.y*.9 + tv)*3.1)*.5+.5);
     vec3 rb = rainbowD(uv.x*1.3 - uv.y*.6 + tv, .04);
     float l = dot(sc, vec3(.33));
-    col += rb*rb * band * (.025 + .14*l) * uHolo;
+    col += mix(vec3(.5), rb*rb, .45) * band * (.006 + .045*l) * uHolo;
   }
   // 扫光
   if (uSweep > 0.) {
@@ -636,7 +642,7 @@ void main(){
     float w = 9.;
     vec3 band = uDisp > 0. ? vec3(exp(-pow((s0-.02)*w,2.)), exp(-pow(s0*w,2.)), exp(-pow((s0+.02)*w,2.))) : vec3(exp(-pow(s0*w,2.)));
     float core = exp(-pow(s0*40.,2.));
-    col += (band*.1 + core*.16) * uSweep * uLightCol * (.6 + .8*dot(sc, vec3(.33)));
+    col += (band*.035 + core*.03) * uSweep * uLightCol * (.6 + .8*dot(sc, vec3(.33)));
   }
   gl_FragColor = vec4(col, 1.);
 }`;
@@ -657,7 +663,7 @@ void main(){
   if (uMode < .5) {
     p.y = uBoxMin.y + fract(aSeed.y + t*.012*(1.+aSeed.w)) * sz.y;
     p.x += sin(t*.3 + aSeed.x*30.)*.015; p.z += cos(t*.23 + aSeed.y*20.)*.01;
-    vA = .45 + .55*sin(uTime*1.3 + aSeed.x*50.);
+    vA = .65 + .35*sin(uTime*.45 + aSeed.x*50.);
   } else if (uMode < 1.5) {
     life = fract(aSeed.w*7.3 + t*(.35 + aSeed.x*.4));
     p.y = uBoxMin.y + life * sz.y * (.7 + aSeed.z*.5);
@@ -704,9 +710,9 @@ void main(){
   if (uMode > 1.5 && uMode < 2.5) { a = smoothstep(.5, .4, d) * (smoothstep(.25, .45, d) + .15); }
   else if (uMode > 2.5 && uMode < 3.5) { a = smoothstep(.5, .1, d); }
   else { a = smoothstep(.5, .0, d); a *= a; }
-  if (uMode > .5 && uMode < 1.5) c = mix(vec3(4.,1.6,.4), vec3(2.,.35,.08), vLife);
+  if (uMode > .5 && uMode < 1.5) c = mix(vec3(2.2,1.,.32), vec3(1.1,.25,.06), vLife);
   if (uMode > 4.5) c = mix(vec3(4.5,2.,.5), vec3(1.8,.3,.05), vLife);
-  if (uMode > 3.5 && uMode < 4.5) c = vec3(2.2,2.6,4.5);
+  if (uMode > 3.5 && uMode < 4.5) c = vec3(1.3,1.5,2.4);
   float l = a * vA * uInt;
   if (l < .003) discard;
   gl_FragColor = vec4(c * l, 1.);
