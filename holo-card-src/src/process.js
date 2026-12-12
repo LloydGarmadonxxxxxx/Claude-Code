@@ -269,7 +269,7 @@ export async function processArt(artCanvas, { depth: givenDepth, onStage } = {})
   if (givenDepth) { d = givenDepth.w === LW ? givenDepth.d : scaleUp(givenDepth.d, givenDepth.w, givenDepth.h, LW, LH); source = 'given'; }
   else {
     onStage?.('depth', 0);
-    d = await aiDepth(artCanvas, (p, total) => onStage?.('download', p, total));
+    d = window.__depthOverride ? window.__depthOverride(artCanvas, LW, LH) : await aiDepth(artCanvas, (p, total) => onStage?.('download', p, total));
     if (!d) { d = heuristicDepth(artCanvas); source = 'quick'; }
   }
   onStage?.('mask', 0); await sleep();
@@ -293,7 +293,10 @@ export async function processArt(artCanvas, { depth: givenDepth, onStage } = {})
     for (let i = 0; i < N; i++) soft[i] = keep[i] ? Math.max(matte[i], bin[i] ? 0 : 1) : Math.min(matte[i], .45);
     // 主体深度的下限：取主体里偏远的那 12%，防止身上出现凹坑
     const sv = []; for (let i = 0; i < N; i++) if (keep[i]) sv.push(ds[i]); sv.sort((a, b) => a - b);
-    t = sv.length ? sv[Math.floor(sv.length * .12)] : .6;
+    // 深度识别可能把主体的一大块（深色衣服、逆光）当成很远：以主体的中位深度为准，最多只允许往里收一点
+    const med = sv.length ? sv[Math.floor(sv.length * .6)] : .6;
+    for (let i = 0; i < N; i++) if (keep[i]) ds[i] = Math.max(ds[i], med - .03);
+    t = med - .03;
     // 主体至少比四周背景近一点
     let bgHi = 0; const bv = []; for (let i = 0; i < N; i++) if (!keep[i]) bv.push(ds[i]); bv.sort((a, b) => a - b);
     if (bv.length) bgHi = bv[Math.floor(bv.length * .9)];
@@ -336,11 +339,19 @@ export async function processArt(artCanvas, { depth: givenDepth, onStage } = {})
   const dn = Math.min(maxD, 40);
   // 压缩主体内部的远近差，减少倾斜时的拉丝；再按离边缘的距离鼓起一点，平面插画也有体积
   const vol = Math.min(maxD, 70);
+  // 大的远近（身体前后）压缩，细的起伏（五官、衣褶、身体曲线）保留并加强
+  const low = new Float32Array(subD); blur(low, LW, LH, 14);
+  // 快速估算的深度只是按亮度猜的，细节不可信，就不加强
+  const detGain = source === 'quick' ? 0 : 1.5;
+  const detA = new Float32Array(N);
+  for (let i = 0; i < N; i++) detA[i] = Math.max(-.06, Math.min(.08, (subD[i] - low[i]) * detGain)) * Math.min(1, dist[i] / 8);
+  blur(detA, LW, LH, 2);
   for (let i = 0; i < N; i++) {
     const k = Math.min(1, dist[i] / vol), bulge = Math.sqrt(k * (2 - k));
-    subD[i] = Math.max(t, sAvg + (subD[i] - sAvg) * .6) + bulge * .07;
+    const det = detA[i];
+    subD[i] = Math.max(t, sAvg + (low[i] - sAvg) * .6) + bulge * .08 + det;
   }
-  blur(subD, LW, LH, 3);
+  blur(subD, LW, LH, 1);
   // 主体范围
   let minX = LW, minY = LH, maxX = 0, maxY = 0, cnt = 0;
   for (let y = 0; y < LH; y++) for (let x = 0; x < LW; x++) if (subK[y * LW + x]) { cnt++; minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); }

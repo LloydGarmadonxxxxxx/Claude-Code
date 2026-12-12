@@ -456,9 +456,19 @@ void main(){
   float blurS = 0.;
   vec3 alb = mix(texture(uArt, auv).rgb, texture(uArtBlur, uv).rgb, blurS);
   vec2 e = vec2(1./${SDW}., 1./${SDH}.);
-  float dl = texture(uSD, uv - vec2(e.x,0.)).r, dr = texture(uSD, uv + vec2(e.x,0.)).r;
-  float dd = texture(uSD, uv - vec2(0.,e.y)).r, du = texture(uSD, uv + vec2(0.,e.y)).r;
-  vec3 N = normalize(vec3((dl-dr)*14., (dd-du)*14., 1.));
+  // 法线：近处细节 + 稍远的大起伏，两种尺度叠加，脸和身体的弧面更明显
+  float dl = texture(uSD, uv - vec2(e.x,0.)*1.5).r, dr = texture(uSD, uv + vec2(e.x,0.)*1.5).r;
+  float dd = texture(uSD, uv - vec2(0.,e.y)*1.5).r, du = texture(uSD, uv + vec2(0.,e.y)*1.5).r;
+  float Dl = texture(uSD, uv - vec2(e.x,0.)*6.).r, Dr = texture(uSD, uv + vec2(e.x,0.)*6.).r;
+  float Dd = texture(uSD, uv - vec2(0.,e.y)*6.).r, Du = texture(uSD, uv + vec2(0.,e.y)*6.).r;
+  float inner = smoothstep(.0, .25, sd.a);
+  vec2 gN = (vec2(dl-dr, dd-du)*16. + vec2(Dl-Dr, Dd-Du)*5.) * mix(.35, 1., inner);
+  vec3 N = normalize(vec3(gN, 1.));
+  // 凹处自然变暗（眼窝、衣褶、手臂和身体之间）
+  float ring = 0.;
+  for (int k = 0; k < 8; k++) { float a = float(k)*.785; ring += texture(uSD, uv + vec2(cos(a),sin(a))*e*9.).r; }
+  float cav = clamp((ring/8. - sd.r)*9., 0., 1.);
+  float ao = 1. - cav*.45*inner;
   float ml = texture(uSD, uv - vec2(e.x,0.)*2.).g, mr = texture(uSD, uv + vec2(e.x,0.)*2.).g;
   float mdn = texture(uSD, uv - vec2(0.,e.y)*2.).g, mup = texture(uSD, uv + vec2(0.,e.y)*2.).g;
   vec2 outward = -vec2(mr-ml, mup-mdn);
@@ -466,9 +476,10 @@ void main(){
   vec3 L = uLightL;
   float diff = max(dot(N, L), 0.);
   float wrap = max((dot(N, L) + .45)/1.45, 0.);
-  vec3 col = alb * (uAmbCol*.62 + uLightCol*(.3*wrap + .24*diff));
+  vec3 col = alb * (uAmbCol*.56*ao + uLightCol*(.3*wrap + .3*diff)*mix(1., ao, .5));
   vec3 Hh = normalize(L + uViewL);
-  col += uLightCol * pow(max(dot(N,Hh),0.), 30.) * .12;
+  float gl = pow(max(dot(N,Hh),0.), 24.);
+  col += uLightCol * gl * .1 * inner * (.5 + .5*dot(alb, vec3(.33)));
 
   // 轮廓光：侧着看时边缘亮起
   float edgeW = 1. - smoothstep(.0, .14, sd.a);
