@@ -1,0 +1,480 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import { CopyShader } from 'three/addons/shaders/CopyShader.js';
+import * as S from './shaders.js';
+import { CW, CH } from './shaders.js';
+import { windowPoints, windowMask, frameTexture, backTexture, WIN, TW, TH } from './art.js';
+import { LW, LH, PAD } from './process.js';
+
+const T = 0.016;          // 卡片厚度
+const ZN = -0.03, ZF = -0.42;
+const MAXA = THREE.MathUtils.degToRad(23);
+export const TIERS = {
+  high: { pr: 2, msaa: 4, bloom: true, seg: [170, 238], shells: 6, dust: 460, fx: 520 },
+  mid: { pr: 1.5, msaa: 4, bloom: true, seg: [120, 168], shells: 3, dust: 280, fx: 340 },
+  low: { pr: 1, msaa: 0, bloom: false, seg: [84, 118], shells: 2, dust: 150, fx: 200 },
+};
+const lin = a => a.map(v => Math.pow(v, 2.2));
+const TINT = { N: [.9, .92, .96], R: [.62, .76, .98], SR: [.84, .7, 1.0], SSR: [1.0, .77, .36] };
+const RUNE = { none: [.35, 1, .7], fire: [1, .42, .12], water: [.2, .72, 1.1], thunder: [.65, .62, 1.3], ice: [.6, .92, 1.15] };
+const ELEM = { none: 0, fire: 1, water: 2, thunder: 3, ice: 4 };
+const FOIL = { stars: 0, ice: 1, scales: 2, waves: 3 };
+const MAT = { holo: 0, metal: 1, matte: 2, crystal: 3 };
+
+function shape(pts) { const s = new THREE.Shape(); pts.forEach(([u, v], i) => { const x = (u - .5) * CW, y = (v - .5) * CH; i ? s.lineTo(x, y) : s.moveTo(x, y); }); s.closePath(); return s; }
+function roundRect(w, h, r) { const s = new THREE.Shape(), x = -w / 2, y = -h / 2; s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r); s.lineTo(x + w, y + h - r); s.quadraticCurveTo(x + w, y + h, x + w - r, y + h); s.lineTo(x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r); s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y); return s; }
+function dataTex(d, mip = true) {
+  const t = new THREE.DataTexture(d.data, d.w, d.h, THREE.RGBAFormat);
+  t.generateMipmaps = mip; t.minFilter = mip ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter; t.magFilter = THREE.LinearFilter;
+  t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true; return t;
+}
+function canvasTex(c, srgb = true) { const t = new THREE.CanvasTexture(c); if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.minFilter = THREE.LinearMipmapLinearFilter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; return t; }
+
+const STENCIL_IN = { stencilWrite: true, stencilRef: 1, stencilFunc: THREE.EqualStencilFunc, stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: THREE.KeepStencilOp };
+
+class GlassPass extends Pass {
+  constructor(scene, camera, mat) {
+    super(); this.scene = scene; this.camera = camera; this.mat = mat;
+    this.copy = new FullScreenQuad(new THREE.ShaderMaterial({ uniforms: THREE.UniformsUtils.clone(CopyShader.uniforms), vertexShader: CopyShader.vertexShader, fragmentShader: CopyShader.fragmentShader }));
+  }
+  render(renderer, writeBuffer, readBuffer) {
+    this.copy.material.uniforms.tDiffuse.value = readBuffer.texture;
+    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
+    renderer.clear();
+    this.copy.render(renderer);
+    this.mat.uniforms.uScene.value = readBuffer.texture;
+    const ac = renderer.autoClear; renderer.autoClear = false;
+    this.camera.layers.set(1); renderer.render(this.scene, this.camera); this.camera.layers.set(0);
+    renderer.autoClear = ac;
+  }
+}
+
+export class CardScene {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, stencil: true, powerPreference: 'high-performance', alpha: false });
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.setClearColor(0x07080b, 1);
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(26, 1, .1, 20);
+    this.card = new THREE.Group();
+    this.scene.add(this.card);
+    this.time = 0; this.flipT = 0; this.flipTarget = 0;
+    this.tilt = new THREE.Vector2();
+    this.ripples = [];
+    this.flash = 0; this.nextBolt = 2;
+    this.camDark = 0;
+    this.cfg = null;
+    const v3 = (x = 0, y = 0, z = 0) => ({ value: new THREE.Vector3(x, y, z) });
+    // 共用 uniform（同一个对象引用，改一次全部生效）
+    this.U = {
+      uTime: { value: 0 }, uTilt: { value: this.tilt }, uLightW: v3(0, 0, 1), uLightL: v3(0, 0, 1), uViewL: v3(0, 0, 1),
+      uLightCol: v3(1, 1, 1), uAmbCol: v3(.6, .6, .7), uNight: { value: 0 }, uDusk: { value: 0 },
+      uCamTex: { value: null }, uCamOn: { value: 0 },
+      uRip: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, 0, -99, 0)) },
+      uCamD: { value: 3 }, uZNear: { value: ZN }, uZFar: { value: ZF }, uPad: { value: PAD },
+      uFlash: { value: 0 }, uDof: { value: 1 }, uFocus: { value: 0 }, uShadowOn: { value: 1 },
+      uElem: { value: 0 }, uRain: { value: 0 }, uDaynight: { value: 1 },
+    };
+    this.blank = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); this.blank.needsUpdate = true;
+    this.U.uCamTex.value = this.blank;
+    this.buildBackdrop();
+    this.setQuality(this.guessTier());
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+    this.ft = []; this.autoQ = true;
+  }
+
+  guessTier() {
+    const mobile = matchMedia('(pointer: coarse)').matches;
+    const mem = navigator.deviceMemory || 4, cores = navigator.hardwareConcurrency || 4;
+    if (!mobile) return 'high';
+    return (mem >= 6 && cores >= 6) ? 'mid' : (cores >= 4 ? 'mid' : 'low');
+  }
+
+  mat(vert, frag, extra, opts = {}) {
+    return new THREE.ShaderMaterial({ vertexShader: S.COMMON + vert, fragmentShader: S.COMMON + frag, uniforms: { ...this.U, ...extra }, ...opts });
+  }
+
+  // ---------- 质量档位 ----------
+  setQuality(name) {
+    this.tierName = name; this.tier = TIERS[name];
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.tier.pr));
+    if (this.composer) { this.composer.renderTarget1.dispose(); this.composer.renderTarget2.dispose(); }
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    const rt = new THREE.WebGLRenderTarget(size.x || 1, size.y || 1, { type: THREE.HalfFloatType, depthBuffer: true, stencilBuffer: true, samples: this.tier.msaa });
+    this.composer = new EffectComposer(this.renderer, rt);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.glassPass = null;
+    if (this.glassMat) { this.glassPass = new GlassPass(this.scene, this.camera, this.glassMat); this.composer.addPass(this.glassPass); }
+    this.bloom = null;
+    if (this.tier.bloom) { this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), .4, .5, .95); this.composer.addPass(this.bloom); }
+    this.composer.addPass(new OutputPass());
+    if (this.art) this.buildInterior();
+    this.resize();
+  }
+
+  resize() {
+    const el = this.canvas.parentElement; if (!el) return;
+    const w = Math.max(1, el.clientWidth), h = Math.max(1, el.clientHeight);
+    this.renderer.setSize(w, h, false);
+    this.composer?.setPixelRatio(this.renderer.getPixelRatio());
+    this.composer?.setSize(w, h);
+    this.camera.aspect = w / h;
+    const fov = THREE.MathUtils.degToRad(this.camera.fov);
+    const narrow = w / h < .7;
+    const needH = CH * (narrow ? 1.12 : 1.2), needW = CW * (narrow ? 1.14 : 1.3);
+    const dist = Math.max(needH / 2 / Math.tan(fov / 2), needW / 2 / (Math.tan(fov / 2) * this.camera.aspect));
+    this.camera.position.set(0, 0, dist); this.camera.lookAt(0, 0, 0); this.camera.updateProjectionMatrix();
+    this.U.uCamD.value = dist;
+    if (this.glassMat) this.glassMat.uniforms.uRes.value.set(w * this.renderer.getPixelRatio(), h * this.renderer.getPixelRatio());
+    if (this.backdrop) { const hh = 2 * Math.tan(fov / 2) * (dist + 1.4); this.backdrop.scale.set(hh * this.camera.aspect * 1.1, hh * 1.1, 1); }
+  }
+
+  // ---------- 背景舞台 ----------
+  buildBackdrop() {
+    const m = new THREE.ShaderMaterial({
+      uniforms: { uTilt: this.U.uTilt, uCol: { value: new THREE.Vector3(.3, .25, .4) }, uTime: this.U.uTime, uFlip: { value: 0 } },
+      vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+      fragmentShader: `uniform vec2 uTilt; uniform vec3 uCol; uniform float uTime; varying vec2 vUv;
+        float sdb(vec2 p, vec2 b, float r){ vec2 q=abs(p)-b+r; return length(max(q,0.))+min(max(q.x,q.y),0.)-r; }
+        void main(){ vec2 p = vUv - .5; float r = length(p*vec2(1.,.8));
+          vec3 c = mix(uCol*.55, vec3(.012,.013,.02), smoothstep(.0, .55, r));
+          c += uCol*.08*exp(-r*5.);
+          vec2 sp = p - vec2(-uTilt.x*.03 + .02, uTilt.y*.03 - .035);
+          float sh = smoothstep(.09, -.03, sdb(sp*vec2(1.,1.), vec2(.17,.24), .02));
+          c *= 1. - sh*.65;
+          float g = fract(sin(dot(vUv*vec2(1271.1, 913.3), vec2(12.9898,78.233)))*43758.5453);
+          c += (g-.5)*.012;
+          gl_FragColor = vec4(c, 1.); }`,
+      depthWrite: false,
+    });
+    this.backdrop = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), m);
+    this.backdrop.position.z = -1.4; this.backdrop.renderOrder = -10;
+    this.scene.add(this.backdrop);
+  }
+
+  // ---------- 卡片外壳：卡框、卡边、卡背、玻璃、模板 ----------
+  buildShell(style) {
+    const old = this.shell; if (old) { this.card.remove(old); old.traverse(o => { o.geometry?.dispose(); }); }
+    const g = new THREE.Group(); this.shell = g; this.card.add(g);
+    const outer = roundRect(CW, CH, .03);
+    const winPts = windowPoints(style);
+    const winShape = shape(winPts);
+    const frameShape = roundRect(CW, CH, .03); frameShape.holes.push(new THREE.Path(winShape.getPoints().reverse()));
+    // 模板：窗口
+    const st = new THREE.Mesh(new THREE.ShapeGeometry(winShape), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp }));
+    st.renderOrder = 0; g.add(st);
+    // 卡框
+    if (!this.frameMat) {
+      this.frameMat = this.mat(S.FRAME_VERT, S.FRAME_FRAG, {
+        uH: { value: null }, uTexel: { value: new THREE.Vector2(1 / TW, 1 / TH) }, uMat: { value: 0 }, uTint: { value: new THREE.Vector3() }, uFoilCol: { value: new THREE.Vector3() },
+        uGold: { value: 0 }, uGlow: { value: 0 }, uBurn: { value: 0 }, uFoil: { value: 0 }, uSweep: { value: 0 }, uDisp: { value: 0 }, uLift: { value: 0 }, uBack: { value: 0 },
+        uRuneCol: { value: new THREE.Vector3() }, uFoilType: { value: 0 }, uFoilAngle: { value: new THREE.Vector2(.5, .3) }, uArt: { value: this.blank }, uSD: { value: this.blank },
+      });
+      this.backMat = this.frameMat.clone();
+      Object.assign(this.backMat.uniforms, this.U);
+      this.backMat.uniforms.uBack.value = 1;
+      this.backMat.uniforms.uBurn = this.frameMat.uniforms.uBurn;
+      for (const k of ['uMat', 'uTint', 'uFoilCol', 'uGold', 'uGlow', 'uFoil', 'uSweep', 'uDisp', 'uRuneCol', 'uFoilType', 'uFoilAngle', 'uTexel', 'uArt']) this.backMat.uniforms[k] = this.frameMat.uniforms[k];
+      this.edgeMat = this.mat(S.EDGE_VERT, S.EDGE_FRAG, { uTint: { value: new THREE.Vector3(.8, .8, .85) }, uBurn: this.frameMat.uniforms.uBurn });
+    }
+    const frame = new THREE.Mesh(new THREE.ShapeGeometry(frameShape, 24), this.frameMat); frame.renderOrder = 10; g.add(frame);
+    const back = new THREE.Mesh(new THREE.ShapeGeometry(outer, 24), this.backMat); back.rotation.y = Math.PI; back.position.z = -T; back.renderOrder = 10; g.add(back);
+    const ext = new THREE.ExtrudeGeometry(outer, { depth: T, bevelEnabled: false, curveSegments: 24 });
+    const sides = new THREE.Mesh(ext, [new THREE.MeshBasicMaterial({ visible: false }), this.edgeMat]); sides.position.z = -T; sides.renderOrder = 10; g.add(sides);
+    // 玻璃覆膜（第二遍渲染）
+    if (!this.glassMat) {
+      this.glassMat = this.mat(S.GLASS_VERT, S.GLASS_FRAG, {
+        uScene: { value: null }, uWin: { value: this.blank }, uRes: { value: new THREE.Vector2(1, 1) },
+        uGlass: { value: 1 }, uFoil: { value: 0 }, uSweep: { value: 0 }, uDisp: { value: 0 }, uFrost: { value: 0 }, uHolo: { value: 0 },
+        uFoilType: this.frameMat.uniforms.uFoilType, uFoilAngle: this.frameMat.uniforms.uFoilAngle,
+      }, { depthTest: false, depthWrite: false });
+      this.setQuality(this.tierName);
+    }
+    const glass = new THREE.Mesh(new THREE.ShapeGeometry(winShape), this.glassMat); glass.position.z = .002; glass.layers.set(1); g.add(glass);
+    // 窗口遮罩
+    this.winTex?.dispose();
+    this.winTex = dataTex(windowMask(style), false);
+    this.glassMat.uniforms.uWin.value = this.winTex;
+    if (this.subjMats) this.subjMats.forEach(m => m.uniforms.uWin.value = this.winTex);
+    this.style = style;
+    this.buildEmbers(outer);
+  }
+
+  // ---------- 画面内部：背景层、主体层、光束、粒子 ----------
+  setArt(res, { video = null, xf = [1, 1, 0, 0], eyes = null } = {}) {
+    const old = this.texs; if (old) Object.values(old).forEach(t => t?.dispose?.());
+    const art = video ? new THREE.VideoTexture(video) : canvasTex(res.art);
+    if (video) { art.colorSpace = THREE.SRGBColorSpace; art.minFilter = THREE.LinearFilter; art.generateMipmaps = false; }
+    this.texs = {
+      art, artBlur: canvasTex(res.artBlur), bg: canvasTex(res.bg), bgBlur: canvasTex(res.bgBlur),
+      sd: dataTex({ data: res.subjData, w: LW, h: LH }), bgd: dataTex({ data: res.bgDepth, w: res.bgW, h: res.bgH }, false),
+      still: video ? canvasTex(res.art) : null,
+    };
+    this.texs.art.anisotropy = 8;
+    this.art = res; this.video = video; this.artXf = xf; this.eyes = eyes;
+    this.subjZ = ZF + (ZN - ZF) * (res.avgSubj ?? .75);
+    if (this.frameMat) { this.frameMat.uniforms.uArt.value = this.texs.still || art; this.frameMat.uniforms.uSD.value = this.texs.sd; }
+    this.buildInterior();
+    if (this.cfg) this.applyConfig(this.cfg);
+  }
+
+  buildInterior() {
+    const old = this.interior; if (old) { this.card.remove(old); old.traverse(o => o.geometry?.dispose()); }
+    const g = new THREE.Group(); this.interior = g; this.card.add(g);
+    const [sx, sy] = this.tier.seg;
+    const tx = this.texs;
+    // 背景层
+    const bgGeo = new THREE.PlaneGeometry(1, 1, Math.round(sx * .7), Math.round(sy * .7));
+    this.bgMat = this.mat(S.BG_VERT, S.BG_FRAG, {
+      uBg: { value: tx.bg }, uBgBlur: { value: tx.bgBlur }, uBgD: { value: tx.bgd }, uSD: { value: tx.sd },
+      uVid: { value: this.video ? tx.art : this.blank }, uVidXf: { value: new THREE.Vector4(...this.artXf) }, uVidOn: { value: this.video ? 1 : 0 },
+      uSubjZ: { value: this.subjZ },
+    }, STENCIL_IN);
+    const bg = new THREE.Mesh(bgGeo, this.bgMat); bg.renderOrder = 1; bg.frustumCulled = false; g.add(bg);
+    // 主体层 + 厚度壳层 + 破框
+    const sGeo = new THREE.PlaneGeometry(1, 1, sx, sy);
+    const mkSubj = (shell, brk) => this.mat(S.SUBJ_VERT, S.SUBJ_FRAG, {
+      uSD: { value: tx.sd }, uArt: { value: tx.art }, uArtBlur: { value: tx.artBlur }, uWin: { value: this.winTex || this.blank },
+      uArtXf: { value: new THREE.Vector4(...this.artXf) }, uPush: { value: .02 }, uSway: { value: 1 }, uShell: { value: shell }, uShellStep: { value: .01 }, uShellN: { value: this.tier.shells },
+      uRim: { value: 1 }, uBreak: { value: brk }, uWinBottom: { value: WIN.v0 + .03 }, uA2C: { value: this.tier.msaa ? 1 : 0 },
+      uEyes: { value: [new THREE.Vector4(), new THREE.Vector4()] }, uEyeOn: { value: 0 },
+    }, brk ? { alphaToCoverage: !!this.tier.msaa } : { ...STENCIL_IN, alphaToCoverage: !!this.tier.msaa });
+    this.subjMats = [];
+    this.shellMeshes = [];
+    for (let i = this.tier.shells; i >= 1; i--) {
+      const m = mkSubj(i, 0); this.subjMats.push(m);
+      const mesh = new THREE.Mesh(sGeo, m); mesh.renderOrder = 4; mesh.frustumCulled = false; g.add(mesh); this.shellMeshes.push(mesh);
+    }
+    const sm = mkSubj(0, 0); this.subjMats.push(sm);
+    const subj = new THREE.Mesh(sGeo, sm); subj.renderOrder = 5; subj.frustumCulled = false; g.add(subj);
+    const bm = mkSubj(0, 1); this.subjMats.push(bm);
+    this.breakMesh = new THREE.Mesh(sGeo, bm); this.breakMesh.renderOrder = 11; this.breakMesh.frustumCulled = false; g.add(this.breakMesh);
+    // 体积光束
+    this.beams = [];
+    const beamGeo = new THREE.PlaneGeometry(.2, .95);
+    for (let b = 0; b < 2; b++) {
+      const holder = new THREE.Group();
+      holder.position.set(-.16 + b * .09, .31, -.03 - b * .04);
+      holder.rotation.set(-.62, 0, -.55 - b * .12);
+      for (let k = 0; k < 2; k++) {
+        const m = this.mat(S.BEAM_VERT, S.BEAM_FRAG, { uCol: { value: new THREE.Vector3(1, .9, .7) }, uInt: { value: .3 }, uSeed: { value: b * 3.1 + k } },
+          { ...STENCIL_IN, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+        const p = new THREE.Mesh(beamGeo, m); p.position.y = -.47; p.rotation.y = k * Math.PI / 2; p.renderOrder = 2; p.frustumCulled = false;
+        holder.add(p); this.beams.push(m);
+      }
+      holder.scale.set(1 + b * .4, 1, 1);
+      g.add(holder);
+    }
+    // 浮尘（三个远近层）
+    this.dust = this.points(this.tier.dust, [-.33, -.24, -.4], [.33, .36, .015], 0, STENCIL_IN);
+    this.dust.material.uniforms.uSize.value = 7; this.dust.material.uniforms.uCol.value.set(1.2, 1.1, .95);
+    g.add(this.dust);
+    // 元素粒子
+    this.fxPts = this.points(this.tier.fx, [-.32, -.24, -.36], [.32, .36, .0], 1, STENCIL_IN);
+    g.add(this.fxPts);
+    // 闪电
+    this.boltMat = new THREE.ShaderMaterial({ vertexShader: S.BEAM_VERT, fragmentShader: S.BOLT_FRAG, uniforms: { uInt: { value: 0 } }, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, ...STENCIL_IN });
+    this.bolt = new THREE.Mesh(new THREE.BufferGeometry(), this.boltMat); this.bolt.renderOrder = 6; this.bolt.frustumCulled = false; g.add(this.bolt);
+    if (this.cfg) this.applyConfig(this.cfg);
+  }
+
+  points(n, min, max, mode, extra) {
+    const seeds = new Float32Array(n * 4); for (let i = 0; i < n * 4; i++) seeds[i] = Math.random();
+    for (let i = 0; i < n; i++) seeds[i * 4 + 3] = Math.random();
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+    geo.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 4));
+    const m = this.mat(S.PTS_VERT, S.PTS_FRAG, {
+      uBoxMin: { value: new THREE.Vector3(...min) }, uBoxMax: { value: new THREE.Vector3(...max) }, uMode: { value: mode }, uPR: { value: this.renderer.getPixelRatio() },
+      uSize: { value: 8 }, uSpeed: { value: 1 }, uInt: { value: 1 }, uCol: { value: new THREE.Vector3(1, 1, 1) },
+    }, { transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, ...extra });
+    const p = new THREE.Points(geo, m); p.renderOrder = 6; p.frustumCulled = false; return p;
+  }
+
+  buildEmbers(outer) {
+    if (this.embers) { this.card.remove(this.embers); this.embers.geometry.dispose(); }
+    const n = 220; const pts = outer.getSpacedPoints(n);
+    const p = this.points(n, [-CW / 2, -CH / 2, 0], [CW / 2, CH / 2, .01], 5, {});
+    const a = p.geometry.attributes.aSeed.array;
+    for (let i = 0; i < n; i++) { const q = pts[i]; a[i * 4] = q.x / CW + .5; a[i * 4 + 1] = q.y / CH + .5; a[i * 4 + 2] = Math.random(); }
+    p.material.uniforms.uSize.value = 9; p.renderOrder = 12;
+    this.embers = p; this.card.add(p);
+  }
+
+  strike() {
+    const pts = []; let x = (Math.random() - .5) * .4, y = .37, z = -.3 - Math.random() * .08;
+    pts.push([x, y]);
+    const endY = -.05 + Math.random() * .15;
+    while (y > endY) { y -= .02 + Math.random() * .03; x += (Math.random() - .5) * .05; pts.push([x, y]); }
+    const pos = [], uv = [], idx = [];
+    const w = .006;
+    pts.forEach(([px, py], i) => { pos.push(px - w, py, z, px + w, py, z); uv.push(0, i / pts.length, 1, i / pts.length); if (i) { const b = (i - 1) * 2; idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2); } });
+    // 分叉
+    const bi = Math.floor(pts.length * .4); let [bx, by] = pts[bi]; const off = pts.length * 2; let k = 0;
+    for (let j = 0; j < 6; j++) { bx += .02 + Math.random() * .02; by -= .02 + Math.random() * .02; pos.push(bx - w * .6, by, z, bx + w * .6, by, z); uv.push(0, 0, 1, 0); if (j) { const b = off + (j - 1) * 2; idx.push(b, b + 1, b + 2, b + 1, b + 3, b + 2); } k++; }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); geo.setIndex(idx);
+    this.bolt.geometry.dispose(); this.bolt.geometry = geo;
+    this.boltT = this.time;
+  }
+
+  // ---------- 应用配置 ----------
+  applyConfig(cfg) {
+    const prev = this.cfg || {};
+    this.cfg = cfg;
+    const fx = cfg.fx;
+    const textKey = [cfg.style, cfg.name, cfg.desc, cfg.atk, cfg.def, cfg.serial, cfg.rarity, cfg.element].join('|');
+    if (!this.shell || cfg.style !== this.style) this.buildShell(cfg.style);
+    if (textKey !== this.textKey) {
+      this.textKey = textKey;
+      this.frameTex?.dispose();
+      const ft = frameTexture(cfg); this.frameTex = dataTex(ft); this.frameTex.anisotropy = 8;
+      this.frameMat.uniforms.uH.value = this.frameTex;
+    }
+    if (cfg.rarity !== this.backRarity) { this.backRarity = cfg.rarity; this.backTex?.dispose(); this.backTex = dataTex(backTexture(cfg.rarity)); this.backTex.anisotropy = 8; this.backMat.uniforms.uH.value = this.backTex; }
+    const fu = this.frameMat.uniforms;
+    const tint = lin(TINT[cfg.rarity]);
+    fu.uMat.value = MAT[cfg.material];
+    fu.uTint.value.set(...tint);
+    fu.uFoilCol.value.set(...lin(cfg.rarity === 'N' ? [.92, .93, .97] : [1.0, .78, .4]));
+    fu.uGold.value = fx.gold ? 1 : 0;
+    fu.uBurn.value = fx.burn ? 1 : 0;
+    fu.uFoil.value = fx.foil ? 1 : 0;
+    fu.uSweep.value = fx.sweep ? 1 : 0;
+    fu.uDisp.value = fx.dispersion ? 1 : 0;
+    fu.uRuneCol.value.set(...RUNE[cfg.element]);
+    fu.uFoilType.value = FOIL[cfg.foilPattern];
+    const fa = { stars: [.55, .35], ice: [-.5, .3], scales: [.5, -.35], waves: [-.45, -.3] }[cfg.foilPattern];
+    fu.uFoilAngle.value.set(...fa);
+    this.edgeMat.uniforms.uTint.value.set(...lin(cfg.material === 'matte' ? [.12, .12, .13] : cfg.rarity === 'SSR' ? [1, .78, .4] : [.85, .86, .9]));
+    const lift = fx.breakout ? .075 : .02;
+    fu.uLift.value = fx.breakout ? lift + .03 : 0;
+    const gu = this.glassMat.uniforms;
+    gu.uGlass.value = fx.glass ? 1 : 0; gu.uFoil.value = fx.foil ? (cfg.material === 'holo' ? 1 : .6) : 0; gu.uSweep.value = fx.sweep ? 1 : 0;
+    gu.uDisp.value = fx.dispersion ? 1 : 0; gu.uFrost.value = cfg.element === 'ice' ? 1 : 0; gu.uHolo.value = cfg.material === 'holo' ? 1 : 0;
+    gu.uRain = gu.uRain || this.U.uRain;
+    this.U.uRain.value = cfg.weather === 'rain' ? 1 : 0;
+    this.U.uElem.value = ELEM[cfg.element];
+    this.U.uDof.value = fx.dof ? 1 : 0;
+    this.U.uShadowOn.value = fx.shadow ? 1 : 0;
+    this.U.uDaynight.value = fx.daynight ? 1 : 0;
+    this.backdrop.material.uniforms.uCol.value.set(...({ none: [.45, .4, .6], fire: [.75, .3, .12], water: [.15, .4, .7], thunder: [.4, .35, .8], ice: [.35, .55, .75] }[cfg.element]).map((v, i) => v * (.6 + .4 * tint[i])));
+    if (this.subjMats) {
+      const n = this.tier.shells;
+      this.subjMats.forEach(m => {
+        const u = m.uniforms;
+        u.uPush.value = lift; u.uSway.value = fx.sway ? 1 : 0; u.uRim.value = fx.rim ? 1 : 0;
+        u.uShellStep.value = .036 / n; u.uEyeOn.value = (fx.eyes && this.eyes) ? 1 : 0;
+        if (this.eyes) this.eyes.forEach((e, i) => u.uEyes.value[i].set(...e));
+      });
+      this.shellMeshes.forEach(s => s.visible = !!fx.thick);
+      this.breakMesh.visible = !!fx.breakout;
+      this.bgMat.uniforms.uSubjZ.value = this.subjZ + lift;
+      this.beams.forEach(b => b.visible = true);
+      this.beamOn = !!fx.beam;
+      this.dust.visible = !!fx.dust;
+      const mode = { none: -1, fire: 1, water: 2, ice: 3, thunder: 4 }[cfg.element];
+      this.fxPts.visible = mode > 0;
+      const fp = this.fxPts.material.uniforms;
+      fp.uMode.value = Math.max(mode, 0);
+      fp.uSize.value = { 1: 7, 2: 16, 3: 12, 4: 9 }[mode] || 8;
+      fp.uCol.value.set(...({ 2: [.7, .9, 1.2], 3: [1.3, 1.4,1.6] }[mode] || [1, 1, 1]));
+      fp.uInt.value = mode === 2 ? .7 : 1;
+      const share = { 1: .75, 2: .16, 3: .55, 4: .35 }[mode] || 0;
+      this.fxPts.geometry.setDrawRange(0, Math.round(this.tier.fx * share));
+    }
+    this.embers.visible = !!fx.burn;
+    this.ripplesOn = !!fx.ripple;
+    if (this.bloom) this.bloom.strength = cfg.rarity === 'SSR' ? .5 : .38;
+  }
+
+  addRipple(cx, cy) {
+    if (!this.ripplesOn || this.flipT > .5) return false;
+    const r = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2((cx - r.left) / r.width * 2 - 1, -((cy - r.top) / r.height * 2 - 1));
+    const ray = new THREE.Raycaster(); ray.setFromCamera(ndc, this.camera);
+    const inv = this.card.matrixWorld.clone().invert();
+    const o = ray.ray.origin.clone().applyMatrix4(inv), d = ray.ray.direction.clone().transformDirection(inv);
+    if (Math.abs(d.z) < 1e-4) return false;
+    const t = -o.z / d.z; const p = o.add(d.multiplyScalar(t));
+    const u = p.x / CW + .5, v = p.y / CH + .5;
+    if (u < 0 || u > 1 || v < 0 || v > 1) return false;
+    this.ripples.push(new THREE.Vector4(u, v, this.time, 1)); if (this.ripples.length > 4) this.ripples.shift();
+    this.ripples.forEach((rp, i) => this.U.uRip.value[i].copy(rp));
+    return true;
+  }
+
+  flip() { this.flipTarget = this.flipTarget ? 0 : 1; }
+
+  setCamEnv(tex) { this.U.uCamTex.value = tex || this.blank; this.U.uCamOn.value = tex ? 1 : 0; }
+
+  // ---------- 每帧 ----------
+  frame(dt, tilt) {
+    this.time += dt; const t = this.time; this.U.uTime.value = t;
+    this.tilt.copy(tilt);
+    const cfg = this.cfg; if (!cfg) return;
+    // 翻面动画
+    const ft = this.flipTarget; this.flipT += (ft - this.flipT) * (1 - Math.exp(-dt * 5));
+    const flipEase = this.flipT;
+    const hop = Math.sin(Math.PI * flipEase) * .12;
+    this.card.rotation.set(-tilt.y * MAXA, tilt.x * MAXA + flipEase * Math.PI, 0);
+    this.card.position.z = hop;
+    this.card.updateMatrixWorld();
+    // 光源跟着倾斜移动
+    const LW3 = new THREE.Vector3(-.5 - tilt.x * .55, .72 + tilt.y * .45, .95).normalize();
+    this.U.uLightW.value.copy(LW3);
+    const q = this.card.quaternion.clone().invert();
+    this.U.uLightL.value.copy(LW3).applyQuaternion(q);
+    this.U.uViewL.value.copy(this.camera.position).sub(this.card.position).normalize().applyQuaternion(q);
+    // 倾斜换时间
+    const tod = cfg.fx.daynight ? THREE.MathUtils.smoothstep(tilt.x, .18, .95) : 0;
+    const dusk = Math.pow(Math.max(0, 1 - Math.abs(tod - .5) * 2.1), .8);
+    const night = THREE.MathUtils.smoothstep(tod, .55, 1);
+    this.U.uDusk.value = dusk; this.U.uNight.value = night;
+    const lerp3 = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
+    let lc = lerp3([1.12, 1.07, 1.0], [1.35, .74, .4], dusk); lc = lerp3(lc, [.32, .42, .78], night);
+    let ac = lerp3([.66, .7, .8], [.55, .42, .52], dusk); ac = lerp3(ac, [.14, .18, .32], night);
+    this.U.uLightCol.value.set(...lc); this.U.uAmbCol.value.set(...ac);
+    // 夜光
+    const glow = cfg.fx.runes ? Math.max(night, this.camDark) : 0;
+    this.frameMat.uniforms.uGlow.value = glow;
+    // 景深焦点
+    this.U.uFocus.value = THREE.MathUtils.smoothstep(tilt.length(), .12, .65);
+    // 光束随天色
+    if (this.beams) {
+      const bc = lerp3(lerp3([1, .92, .75], [1.3, .62, .3], dusk), [.45, .6, 1.1], night);
+      const bi = this.beamOn ? (.22 + dusk * .18 - night * .08) : 0;
+      this.beams.forEach(b => { b.uniforms.uCol.value.set(...bc); b.uniforms.uInt.value = bi; });
+      this.dust.material.uniforms.uCol.value.set(...bc.map(v => v * 1.1));
+    }
+    // 闪电
+    if (cfg.element === 'thunder' && this.bolt) {
+      if (t > this.nextBolt) { this.strike(); this.nextBolt = t + 2.2 + Math.random() * 3; }
+      const a = t - (this.boltT ?? -9);
+      const env = a < .45 ? (Math.exp(-a * 9) + (a > .12 ? .7 * Math.exp(-(a - .12) * 14) : 0)) : 0;
+      this.boltMat.uniforms.uInt.value = env * 1.4; this.U.uFlash.value = env * .5;
+    } else { if (this.boltMat) this.boltMat.uniforms.uInt.value = 0; this.U.uFlash.value = 0; }
+    // 视频
+    if (this.video && this.texs?.art) this.texs.art.needsUpdate = true;
+    // 卡框材质：镭射时整面光谱
+    this.renderer.info.autoReset = true;
+    this.composer.render(dt);
+    // 自动降档
+    if (this.autoQ && dt > 0 && dt < .5) {
+      this.ft.push(dt);
+      if (this.ft.length >= 120) {
+        const avg = this.ft.slice(30).reduce((a, b) => a + b, 0) / (this.ft.length - 30);
+        this.ft = [];
+        if (avg > 1 / 40 && this.tierName !== 'low') { this.setQuality(this.tierName === 'high' ? 'mid' : 'low'); this.applyConfig(this.cfg); this.onTier?.(this.tierName); }
+      }
+    }
+  }
+}

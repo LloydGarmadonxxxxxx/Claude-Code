@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#07080b">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>立体卡牌</title>
+  <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@500;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./src/style.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
+      "@mediapipe/tasks-vision": "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.2.3/+esm"
+    }
+  }
+  </script>
+</head>
+<body data-mode="random">
+  <div id="stage"><canvas id="c"></canvas></div>
+
+  <div class="top">
+    <div class="brand"><i></i>立体卡牌<span id="rarityBadge">SSR</span></div>
+    <div class="sp"></div>
+    <button class="ib" id="gyroBtn" hidden><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M3.5 8.5c-1.3 2.3-1.3 4.7 0 7M20.5 8.5c1.3 2.3 1.3 4.7 0 7"/></svg><span>体感</span></button>
+    <button class="ib" id="camBtn" title="用前置摄像头给金属边框做环境反射，画面不上传"><svg viewBox="0 0 24 24"><path d="M4 8h3l1.6-2.2h6.8L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.4"/></svg><span>镜面反射</span></button>
+    <button class="ib" id="flipBtn"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3"/><path d="M18.5 3v4h-4M5.5 21v-4h4"/></svg><span>翻面</span></button>
+  </div>
+
+  <div id="busy" class="spin"><div class="box">
+    <svg viewBox="0 0 60 60"><circle class="bgc" cx="30" cy="30" r="26"/><circle id="ringFg" cx="30" cy="30" r="26"/></svg>
+    <div id="busyTxt">正在准备</div>
+  </div></div>
+  <div id="toast"></div>
+
+  <div class="panel">
+    <button id="sheetHandle" aria-label="展开设置"></button>
+    <div class="actions">
+      <button class="btn" id="upBtn"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="10" r="1.8"/><path d="M20.5 15.5l-5-5-9 9"/></svg>上传图片</button>
+      <button class="btn" id="rollBtn"><span class="rb-main"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M12 8l1.3 2.7 3 .4-2.2 2 .6 3-2.7-1.5-2.7 1.5.6-3-2.2-2 3-.4z"/></svg>抽一张</span><span class="rb-sub">全部随机</span></button>
+      <button class="btn more" onclick="document.body.classList.toggle('open')" aria-label="设置"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
+    </div>
+    <div class="tabs"><button class="tab on" data-m="random">随机</button><button class="tab" data-m="custom">自定义</button></div>
+    <div class="scroll">
+      <div id="randomPane">
+        <div class="hint">点一项把它锁住，再点“抽一张”只换没锁的部分。支持图片和短视频。</div>
+        <div id="locks"></div>
+      </div>
+      <div id="custom"></div>
+    </div>
+  </div>
+  <input type="file" id="file" accept="image/*,video/*" hidden>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
