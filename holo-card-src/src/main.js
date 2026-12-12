@@ -81,7 +81,14 @@ const ICON = {
   unlock: '<svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.4"/><path d="M8 10.5V8a4 4 0 0 1 7.7-1.5"/></svg>',
 };
 const canvas = $('#c');
-const scene = new CardScene(canvas);
+let scene;
+try { scene = new CardScene(canvas); }
+catch (e) {
+  console.error(e);
+  $('#busy').classList.add('on'); $('#busy').classList.remove('spin');
+  $('#busyTxt').textContent = '这个浏览器没法开启 3D 显示（WebGL）。换 Chrome、Safari 或 Edge 的最新版再打开试试。';
+  throw e;
+}
 const input = new TiltInput($('#stage'), { onTap: (x, y) => scene.addRipple(x, y) });
 const cam = new CamEnv();
 let current = null, eyesFor = null, busy = false;
@@ -271,8 +278,11 @@ window.__debug = {
 
 (async () => {
   showBusy('正在准备');
-  const d = demoScene(AW, AH);
-  await useArt(d.canvas, { depth: { d: d.depth, w: d.w, h: d.h } });
+  try {
+    if (document.fonts) await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 2500))]);
+    const d = demoScene(AW, AH);
+    await useArt(d.canvas, { depth: { d: d.depth, w: d.w, h: d.h } });
+  } catch (e) { console.error(e); showBusy('出了点问题：' + (e && e.message || e)); return; }
   window.__debug.ready = true;
   requestAnimationFrame(loop);
 })();

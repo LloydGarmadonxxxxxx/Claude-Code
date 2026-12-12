@@ -55,6 +55,7 @@
     </div>
   </div>
   <input type="file" id="file" accept="image/*,video/*" hidden>
+  <script>window.addEventListener("error",function(e){var t=document.getElementById("busyTxt");if(t&&!window.__debug){t.textContent="加载失败："+(e.message||"");document.getElementById("busy").className="on";}});</script>
   <script type="module" src="./src/main.js"></script>
 </body>
 </html>
