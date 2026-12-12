@@ -364,7 +364,7 @@ export class CardScene {
     gu.uRain = gu.uRain || this.U.uRain;
     this.U.uRain.value = cfg.weather === 'rain' ? 1 : 0;
     this.U.uElem.value = ELEM[cfg.element];
-    this.U.uDof.value = fx.dof ? 1 : 0;
+    this.U.uDof.value = fx.dof && (!this.art || this.art.box) ? 1 : 0;
     this.U.uShadowOn.value = fx.shadow ? 1 : 0;
     this.U.uDaynight.value = fx.daynight ? 1 : 0;
     this.backdrop.material.uniforms.uCol.value.set(...({ none: [.34, .31, .28], fire: [.42, .28, .2], water: [.22, .28, .34], thunder: [.28, .27, .34], ice: [.27, .31, .35] }[cfg.element]));

@@ -1,11 +1,12 @@
 // 一张图 → 深度、主体遮罩、补全的背景。全部在浏览器本地完成，图片不会上传。
 export const AW = 720, AH = 1006;    // 画面工作分辨率（卡片比例）
-export const LW = 384, LH = 536;     // 深度/遮罩分辨率
+import { SDW, SDH } from './shaders.js';
+export const LW = SDW, LH = SDH;     // 深度/遮罩分辨率
 export const PAD = 0.24;             // 背景向外延伸的比例（倾斜到最大也不穿帮）
 
 // 模型库在运行时从 CDN 加载，不打进包里
 const TF_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/dist/transformers.min.js';
-let depthPipe = null, depthFailed = false;
+let depthPipe = null, depthFailed = false, segModel = null, segFailed = false;
 
 function mk(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; }
 
@@ -68,6 +69,70 @@ async function aiDepth(canvas, onProgress) {
     d[y * LW + x] = (src[y0 * w + x0] * (1 - ax) + src[y0 * w + x1] * ax) * (1 - ay) + (src[y1 * w + x0] * (1 - ax) + src[y1 * w + x1] * ax) * ay;
   }
   return normalize(d);
+}
+
+// ---------- AI 抠主体（RMBG-1.4，专门分前景/背景，人物、动物、动漫、物体都能用） ----------
+const SEG_ID = 'briaai/RMBG-1.4', SEG_S = 1024;
+async function loadSegModel(onProgress) {
+  if (segModel) return segModel;
+  if (segFailed) return null;
+  try {
+    const tf = await import(/* @vite-ignore */ TF_URL);
+    tf.env.allowLocalModels = false;
+    const files = {};
+    const progress_callback = (p) => {
+      if (p.status === 'progress' && p.total) { files[p.file] = [p.loaded, p.total]; let a = 0, b = 0; for (const k in files) { a += files[k][0]; b += files[k][1]; } onProgress?.(a / b, b); }
+    };
+    segModel = await tf.AutoModel.from_pretrained(SEG_ID, { config: { model_type: 'custom' }, dtype: 'q8', device: 'wasm', progress_callback });
+    return segModel;
+  } catch (e) {
+    console.warn('抠图模型加载失败，改用深度分层', e);
+    segFailed = true;
+    return null;
+  }
+}
+
+// 返回 LW×LH 的前景概率（0..1），失败返回 null
+async function aiMatte(canvas, onProgress) {
+  if (window.__matteOverride) return window.__matteOverride(canvas, LW, LH);
+  const model = await loadSegModel(onProgress);
+  if (!model) return null;
+  try {
+    const tf = await import(/* @vite-ignore */ TF_URL);
+    const c = mk(SEG_S, SEG_S), g = c.getContext('2d');
+    g.imageSmoothingQuality = 'high'; g.drawImage(canvas, 0, 0, SEG_S, SEG_S);
+    const px = g.getImageData(0, 0, SEG_S, SEG_S).data, n = SEG_S * SEG_S;
+    const inp = new Float32Array(3 * n);
+    for (let i = 0; i < n; i++) { inp[i] = px[i * 4] / 255 - .5; inp[n + i] = px[i * 4 + 1] / 255 - .5; inp[2 * n + i] = px[i * 4 + 2] / 255 - .5; }
+    const tensor = new tf.Tensor('float32', inp, [1, 3, SEG_S, SEG_S]);
+    const out = await model({ input: tensor });
+    const t = out.output || out[Object.keys(out)[0]];
+    const [h, w] = t.dims.slice(-2), src = t.data;
+    let lo = 1e9, hi = -1e9; for (let i = 0; i < src.length; i++) { lo = Math.min(lo, src[i]); hi = Math.max(hi, src[i]); }
+    const sig = lo < -.01 || hi > 1.01;
+    const a = new Float32Array(LW * LH);
+    for (let y = 0; y < LH; y++) for (let x = 0; x < LW; x++) {
+      const fx = Math.min(w - 1, Math.max(0, (x + .5) / LW * w - .5)), fy = Math.min(h - 1, Math.max(0, (y + .5) / LH * h - .5));
+      const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(w - 1, x0 + 1), y1 = Math.min(h - 1, y0 + 1), ax = fx - x0, ay = fy - y0;
+      let v = (src[y0 * w + x0] * (1 - ax) + src[y0 * w + x1] * ax) * (1 - ay) + (src[y1 * w + x0] * (1 - ax) + src[y1 * w + x1] * ax) * ay;
+      if (sig) v = 1 / (1 + Math.exp(-v));
+      a[y * LW + x] = v;
+    }
+    return a;
+  } catch (e) { console.warn('抠图失败，改用深度分层', e); return null; }
+}
+
+// 小块孔洞（被主体完全包围、面积很小的背景）补回主体
+function fillHoles(bin, w, h, maxArea) {
+  const inv = new Uint8Array(w * h); for (let i = 0; i < w * h; i++) inv[i] = bin[i] ? 0 : 1;
+  const lab = new Int32Array(w * h).fill(-1), q = new Int32Array(w * h), out = new Uint8Array(bin);
+  for (let s = 0; s < w * h; s++) {
+    if (!inv[s] || lab[s] >= 0) continue;
+    let qh = 0, qt = 0, border = false; q[qt++] = s; lab[s] = s; const list = [];
+    while (qh < qt) { const i = q[qh++]; list.push(i); const x = i % w, y = (i / w) | 0; if (x === 0 || y === 0 || x === w - 1 || y === h - 1) border = true; const nb = [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1]; for (const j of nb) if (j >= 0 && inv[j] && lab[j] < 0) { lab[j] = s; q[qt++] = j; } }
+    if (!border && list.length < maxArea) for (const i of list) out[i] = 1;
+  }
+  return out;
 }
 
 function normalize(d) {
@@ -210,24 +275,51 @@ export async function processArt(artCanvas, { depth: givenDepth, onStage } = {})
   onStage?.('mask', 0); await sleep();
   const N = LW * LH;
   const ds = new Float32Array(d); blur(ds, LW, LH, 1);
+  let matte = null;
+  if (!givenDepth) matte = await aiMatte(artCanvas, (p, total) => onStage?.('download2', p, total));
+  if (matte) {
+    let area = 0; for (let i = 0; i < N; i++) area += matte[i] > .5 ? 1 : 0; area /= N;
+    if (area < .02 || area > .88) matte = null;   // 没有明确主体（风景）或主体占满全图：只用深度
+  }
+  onStage?.('mask', 0); await sleep();
 
-  // 主体阈值（Otsu），限定前景比例
-  let t = otsu(ds);
-  const sorted = Array.from(ds).sort((a, b) => a - b);
-  const pAt = f => sorted[Math.min(N - 1, Math.floor(N * f))];
-  const frac = ds.filter(v => v > t).length / N;
-  if (frac > .62) t = pAt(.45); if (frac < .06) t = pAt(.88);
-  // 底部贴边的大片地面不算主体：要求高出周围
-  const bin = new Uint8Array(N);
-  for (let i = 0; i < N; i++) bin[i] = ds[i] > t ? 1 : 0;
-  const keep = components(bin, LW, LH, N * .012);
-  // 柔化遮罩
-  const soft = new Float32Array(N);
-  for (let i = 0; i < N; i++) soft[i] = keep[i] ? Math.min(1, Math.max(0, (ds[i] - t + .035) / .07)) : 0;
-  blur(soft, LW, LH, 1);
+  let t, keep, soft;
+  if (matte) {
+    // 用抠图结果分主体：主体内部再深也不会被挖空
+    let bin = new Uint8Array(N); for (let i = 0; i < N; i++) bin[i] = matte[i] > .5 ? 1 : 0;
+    bin = components(bin, LW, LH, N * .003);
+    keep = fillHoles(bin, LW, LH, N * .006);
+    soft = new Float32Array(N);
+    for (let i = 0; i < N; i++) soft[i] = keep[i] ? Math.max(matte[i], bin[i] ? 0 : 1) : Math.min(matte[i], .45);
+    // 主体深度的下限：取主体里偏远的那 12%，防止身上出现凹坑
+    const sv = []; for (let i = 0; i < N; i++) if (keep[i]) sv.push(ds[i]); sv.sort((a, b) => a - b);
+    t = sv.length ? sv[Math.floor(sv.length * .12)] : .6;
+    // 主体至少比四周背景近一点
+    let bgHi = 0; const bv = []; for (let i = 0; i < N; i++) if (!keep[i]) bv.push(ds[i]); bv.sort((a, b) => a - b);
+    if (bv.length) bgHi = bv[Math.floor(bv.length * .9)];
+    t = Math.max(t, Math.min(.92, bgHi + .06));
+  } else if (source === 'quick') {
+    // 两个识别都用不了时，不硬分主体（避免奇怪的融化感），整张图做轻微的远近
+    t = 1; keep = new Uint8Array(N); soft = new Float32Array(N);
+    let m = 0; for (let i = 0; i < N; i++) m += ds[i]; m /= N;
+    for (let i = 0; i < N; i++) ds[i] = m + (ds[i] - m) * .25;
+  } else {
+    // 主体阈值（Otsu），限定前景比例
+    t = otsu(ds);
+    const sorted = Array.from(ds).sort((a, b) => a - b);
+    const pAt = f => sorted[Math.min(N - 1, Math.floor(N * f))];
+    const frac = ds.filter(v => v > t).length / N;
+    if (frac > .62) t = pAt(.45); if (frac < .06) t = pAt(.88);
+    const bin = new Uint8Array(N);
+    for (let i = 0; i < N; i++) bin[i] = ds[i] > t ? 1 : 0;
+    keep = fillHoles(components(bin, LW, LH, N * .012), LW, LH, N * .01);
+    soft = new Float32Array(N);
+    for (let i = 0; i < N; i++) soft[i] = keep[i] ? Math.min(1, Math.max(0, (ds[i] - t + .035) / .07)) : 0;
+    blur(soft, LW, LH, 1);
+  }
   // 留给补全的洞（稍微扩大，去掉边缘光晕）
-  const hole = new Float32Array(N); for (let i = 0; i < N; i++) hole[i] = keep[i];
-  blur(hole, LW, LH, 4);
+  const hole = new Float32Array(N); for (let i = 0; i < N; i++) hole[i] = Math.max(keep[i], soft[i] > .1 ? 1 : 0);
+  blur(hole, LW, LH, 5);
   const holeK = new Float32Array(N); for (let i = 0; i < N; i++) holeK[i] = hole[i] > .08 ? 0 : 1;
 
   // 背景深度：洞里用周围补全，再压到主体之后
@@ -237,13 +329,18 @@ export async function processArt(artCanvas, { depth: givenDepth, onStage } = {})
   blur(bgD, LW, LH, 5);
   // 主体深度：向外延伸，边缘过渡更顺
   const subK = new Float32Array(N); for (let i = 0; i < N; i++) subK[i] = soft[i] > .5 ? 1 : 0;
-  const subD = pushPull(new Float32Array(ds), new Float32Array(subK), LW, LH, 1);
-  // 压缩主体内部的远近差，减少倾斜时的拉丝
-  for (let i = 0; i < N; i++) subD[i] = sAvg + (subD[i] - sAvg) * .72;
-  blur(subD, LW, LH, 2);
+  const subIn = new Float32Array(ds); for (let i = 0; i < N; i++) subIn[i] = Math.max(subIn[i], t);
+  const subD = pushPull(subIn, new Float32Array(subK), LW, LH, 1);
   const dist = distInside(subK, LW, LH);
   let maxD = 1; for (let i = 0; i < N; i++) maxD = Math.max(maxD, dist[i]);
   const dn = Math.min(maxD, 40);
+  // 压缩主体内部的远近差，减少倾斜时的拉丝；再按离边缘的距离鼓起一点，平面插画也有体积
+  const vol = Math.min(maxD, 70);
+  for (let i = 0; i < N; i++) {
+    const k = Math.min(1, dist[i] / vol), bulge = Math.sqrt(k * (2 - k));
+    subD[i] = Math.max(t, sAvg + (subD[i] - sAvg) * .6) + bulge * .07;
+  }
+  blur(subD, LW, LH, 3);
   // 主体范围
   let minX = LW, minY = LH, maxX = 0, maxY = 0, cnt = 0;
   for (let y = 0; y < LH; y++) for (let x = 0; x < LW; x++) if (subK[y * LW + x]) { cnt++; minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y); }
@@ -298,14 +395,28 @@ export async function processArt(artCanvas, { depth: givenDepth, onStage } = {})
   const bgDepth = new Uint8Array(PW * PH * 4);
   for (let y = 0; y < PH; y++) for (let x = 0; x < PW; x++) { const o = ((PH - 1 - y) * PW + x) * 4; const v = Math.round(pd[y * PW + x] * 255); bgDepth[o] = v; bgDepth[o + 1] = v; bgDepth[o + 2] = v; bgDepth[o + 3] = 255; }
 
+  // 主体边缘去掉背景色（头发丝之类的半透明边不带一圈背景光晕）
+  let subjArt = artCanvas;
+  if (matte) {
+    subjArt = mk(AW, AH); const sg = subjArt.getContext('2d'); sg.drawImage(artCanvas, 0, 0);
+    const bgc = mk(AW, AH), bgg = bgc.getContext('2d'); bgg.drawImage(bc, ox, oy, iw, ih, 0, 0, AW, AH);
+    const A = scaleUp(soft, LW, LH, AW, AH);
+    const im = sg.getImageData(0, 0, AW, AH), bp = bgg.getImageData(0, 0, AW, AH).data, P = im.data;
+    for (let i = 0; i < AW * AH; i++) {
+      const a = A[i]; if (a <= .06 || a >= .96) continue;
+      for (let c = 0; c < 3; c++) { const v = (P[i * 4 + c] - (1 - a) * bp[i * 4 + c]) / a; P[i * 4 + c] = Math.max(0, Math.min(255, P[i * 4 + c] * .35 + v * .65)); }
+    }
+    sg.putImageData(im, 0, 0);
+  }
+
   // 主体虚化版
   const artBlur = mk(AW / 2, AH / 2), abg = artBlur.getContext('2d');
   abg.filter = 'blur(5px)'; abg.drawImage(artCanvas, 0, 0, AW / 2, AH / 2);
 
   onStage?.('done', 1);
   return {
-    art: artCanvas, artBlur, bg: ext, bgBlur, subjData, bgDepth, bgW: PW, bgH: PH,
-    threshold: t, avgSubj: sAvg, depthSource: source,
+    art: subjArt, artBlur, bg: ext, bgBlur, subjData, bgDepth, bgW: PW, bgH: PH,
+    threshold: t, avgSubj: sAvg, depthSource: source, matte: !!matte,
     box: cnt ? { u0: minX / LW, u1: maxX / LW, v0: 1 - maxY / LH, v1: 1 - minY / LH } : null
   };
 }

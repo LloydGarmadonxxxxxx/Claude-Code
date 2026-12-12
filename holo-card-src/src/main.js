@@ -186,7 +186,8 @@ async function useArt(canvasArt, opts = {}) {
   try {
     const res = await processArt(canvasArt, {
       depth: opts.depth, onStage: (s, p, total) => {
-        if (s === 'download') showBusy(`第一次使用，正在下载立体分析模型 ${Math.round(p * 100)}%${total ? `（约 ${Math.round(total / 1048576)}MB，之后不用再下）` : ''}`, p);
+        if (s === 'download2') showBusy(`第一次使用，正在下载抠图模型 ${Math.round(p * 100)}%${total ? `（约 ${Math.round(total / 1048576)}MB，之后不用再下）` : ''}`, p);
+        else if (s === 'download') showBusy(`第一次使用，正在下载立体分析模型 ${Math.round(p * 100)}%${total ? `（约 ${Math.round(total / 1048576)}MB，之后不用再下）` : ''}`, p);
         else if (s === 'depth') showBusy('正在分析远近关系');
         else if (s === 'mask') showBusy('正在把人物和背景分开');
         else if (s === 'fill') showBusy('正在补全人物后面的背景');

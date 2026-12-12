@@ -1,6 +1,7 @@
 // 所有卡面效果的着色器。坐标约定：卡片本地坐标 x∈[-CW/2,CW/2]，y∈[-CH/2,CH/2]，卡面 z=0，
 // 卡面 uv：u=x/CW+.5，v=y/CH+.5（v 向上）。
 export const CW = 0.63, CH = 0.88;
+export const SDW = 480, SDH = 670;   // 主体深度/遮罩贴图尺寸
 
 export const COMMON = /* glsl */`
 #define CW ${CW.toFixed(4)}
@@ -404,7 +405,7 @@ uniform float uCamD, uZNear, uZFar, uPush, uSway, uShell, uShellStep;
 varying vec2 vUv; varying vec3 vWPos; varying float vZ; varying float vStr;
 void main(){
   vec4 sd = texture(uSD, uv);
-  vec2 te = vec2(3./384., 3./536.);
+  vec2 te = vec2(3./${SDW}., 3./${SDH}.);
   vStr = max(abs(texture(uSD, uv+vec2(te.x,0.)).r - texture(uSD, uv-vec2(te.x,0.)).r), abs(texture(uSD, uv+vec2(0.,te.y)).r - texture(uSD, uv-vec2(0.,te.y)).r));
   float z = mix(uZFar, uZNear, sd.r) + uPush - uShell*uShellStep;
   float edgeW = 1. - smoothstep(.0, .55, sd.a);
@@ -447,13 +448,14 @@ void main(){
   uv = eyeWarp(uv);
   vec4 sd = texture(uSD, uv);
   float m = sd.g;
+  if (uBreak > .5) m *= smoothstep(.0, .04, vUv.x) * smoothstep(1., .96, vUv.x) * smoothstep(1., .96, vUv.y);
   // 深度突变处在倾斜时会被拉丝，直接挖掉，露出后面补全的背景
   m *= 1. - smoothstep(.035, .07, vStr * length(uTilt) * 1.5);
   if (m < mix(.5, .04, uA2C)) discard;
   vec2 auv = uv*uArtXf.xy + uArtXf.zw;
   float blurS = 0.;
   vec3 alb = mix(texture(uArt, auv).rgb, texture(uArtBlur, uv).rgb, blurS);
-  vec2 e = vec2(1./384., 1./536.);
+  vec2 e = vec2(1./${SDW}., 1./${SDH}.);
   float dl = texture(uSD, uv - vec2(e.x,0.)).r, dr = texture(uSD, uv + vec2(e.x,0.)).r;
   float dd = texture(uSD, uv - vec2(0.,e.y)).r, du = texture(uSD, uv + vec2(0.,e.y)).r;
   vec3 N = normalize(vec3((dl-dr)*14., (dd-du)*14., 1.));
@@ -472,7 +474,7 @@ void main(){
   float edgeW = 1. - smoothstep(.0, .14, sd.a);
   float side = max(dot(outward, -uViewL.xy*1.8 + L.xy*.4), 0.);
   vec3 rimCol = mix(vec3(1.,.93,.82), vec3(.55,.75,1.4), uNight) * mix(vec3(1.), vec3(1.3,.75,.45), uDusk);
-  col += rimCol * edgeW * (.12 + 1.6*side) * uRim * (.35 + .65*length(uViewL.xy)*2.2);
+  col += rimCol * edgeW * (.05 + .7*side) * uRim * (.35 + .65*length(uViewL.xy)*2.2);
 
   if (uElem == 1) {
     float fl = .7 + .3*sin(uTime*9.) * sin(uTime*5.3+1.);
@@ -625,8 +627,8 @@ void main(){
     float vis = smoothstep(.6, .05, length(uTilt - uFoilAngle));
     float tv = dot(V, normalize(vWT))*2.2 + dot(V, normalize(vWB))*1.4;
     vec3 rb = rainbowD(fp.y*2. + tv + uv.y, .04);
-    vec3 tone = mix(vec3(.5), rb*rb, uDisp > 0. ? .7 : .4);
-    col += tone * fp.x * (.004 + .09*vis) * uFoil;
+    vec3 tone = mix(vec3(.5), rb*rb, uDisp > 0. ? .45 : .2);
+    col += tone * fp.x * (.002 + .028*vis) * uFoil;
   }
   // 整面镭射（镭射材质）
   if (uHolo > 0.) {
