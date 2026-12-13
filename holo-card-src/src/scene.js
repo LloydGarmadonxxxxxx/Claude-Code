@@ -66,7 +66,7 @@ export class CardScene {
     this.camera = new THREE.PerspectiveCamera(26, 1, .1, 20);
     this.card = new THREE.Group();
     this.scene.add(this.card);
-    this.time = 0; this.flipT = 0; this.flipTarget = 0;
+    this.time = 0; this.flipT = 0; this.flipTarget = 0; this.bloomBase = .13;
     this.tilt = new THREE.Vector2();
     this.ripples = [];
     this.flash = 0; this.nextBolt = 2;
@@ -82,7 +82,9 @@ export class CardScene {
       uCamD: { value: 3 }, uZNear: { value: ZN }, uZFar: { value: ZF }, uPad: { value: PAD },
       uFlash: { value: 0 }, uDof: { value: 1 }, uFocus: { value: 0 }, uShadowOn: { value: 1 },
       uElem: { value: 0 }, uRain: { value: 0 }, uDaynight: { value: 1 },
+      uShine: { value: -9 },
     };
+    this.deal = null; this.introK = 1;
     this.blank = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); this.blank.needsUpdate = true;
     this.U.uCamTex.value = this.blank;
     this.buildBackdrop();
@@ -141,9 +143,9 @@ export class CardScene {
   // ---------- 背景舞台 ----------
   buildBackdrop() {
     const m = new THREE.ShaderMaterial({
-      uniforms: { uTilt: this.U.uTilt, uCol: { value: new THREE.Vector3(.3, .25, .4) }, uTime: this.U.uTime, uFlip: { value: 0 } },
+      uniforms: { uTilt: this.U.uTilt, uCol: { value: new THREE.Vector3(.3, .25, .4) }, uTime: this.U.uTime, uFlip: { value: 0 }, uArtCol: { value: new THREE.Vector3(.2, .18, .16) }, uPulse: { value: 0 } },
       vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-      fragmentShader: `uniform vec2 uTilt; uniform vec3 uCol; uniform float uTime; varying vec2 vUv;
+      fragmentShader: `uniform vec2 uTilt; uniform vec3 uCol; uniform float uTime; uniform vec3 uArtCol; uniform float uPulse; varying vec2 vUv;
         float sdb(vec2 p, vec2 b, float r){ vec2 q=abs(p)-b+r; return length(max(q,0.))+min(max(q.x,q.y),0.)-r; }
         void main(){ vec2 p = vUv - .5; float r = length(p*vec2(1.,.8));
           // 影棚：顶上一盏柔光，往四周自然衰减到近黑
@@ -151,6 +153,13 @@ export class CardScene {
           vec3 c = mix(uCol*.5, vec3(.008,.008,.01), smoothstep(.0, .6, rr));
           c += uCol*.06*exp(-rr*6.);
           c *= .92 + .08*smoothstep(.5, -.5, p.y);
+          // 卡背后一圈很淡的光晕，颜色取自画面本身，像展柜里的背光
+          vec2 hp = p - vec2(uTilt.x*.02, -.02 - uTilt.y*.02);
+          float hr = length(hp*vec2(1.,.72));
+          c += uArtCol * (.16 + .5*uPulse) * exp(-hr*hr*26.);
+          // 顶上一束很窄的柔光打下来
+          float bw = .1 + (.5 - p.y)*.22;
+          c += vec3(1.,.96,.9) * .022 * smoothstep(bw, 0., abs(p.x + (p.y-.5)*.04)) * smoothstep(-.35, .5, p.y);
           vec2 sp = p - vec2(-uTilt.x*.03 + .02, uTilt.y*.03 - .035);
           float sh = smoothstep(.14, -.05, sdb(sp*vec2(1.,1.), vec2(.17,.24), .03));
           c *= 1. - sh*.6;
@@ -224,6 +233,13 @@ export class CardScene {
     };
     this.texs.art.anisotropy = 8;
     this.art = res; this.video = video; this.artXf = xf; this.eyes = eyes;
+    try { // 画面的平均色，用来给背后光晕上色（压低饱和，保持克制）
+      const t = document.createElement('canvas'); t.width = t.height = 6; const g = t.getContext('2d'); g.drawImage(res.art, 0, 0, 6, 6);
+      const d = g.getImageData(0, 0, 6, 6).data; let r = 0, gg = 0, b = 0, w = 0;
+      for (let i = 0; i < 144; i += 4) { const l = d[i] + d[i + 1] + d[i + 2] + 30; r += d[i] * l; gg += d[i + 1] * l; b += d[i + 2] * l; w += l * 255; }
+      const c = [r / w, gg / w, b / w], m = (c[0] + c[1] + c[2]) / 3, k = .55 / Math.max(.15, Math.max(...c));
+      this.backdrop.material.uniforms.uArtCol.value.set(...c.map(v => (m + (v - m) * .7) * k * .5));
+    } catch { }
     this.subjZ = ZF + (ZN - ZF) * (res.avgSubj ?? .75);
     if (this.frameMat) { this.frameMat.uniforms.uArt.value = this.texs.still || art; this.frameMat.uniforms.uSD.value = this.texs.sd; }
     this.buildInterior();
@@ -397,7 +413,7 @@ export class CardScene {
     }
     this.embers.visible = !!fx.burn;
     this.ripplesOn = !!fx.ripple;
-    if (this.bloom) this.bloom.strength = cfg.rarity === 'SSR' ? .18 : .13;
+    this.bloomBase = cfg.rarity === 'SSR' ? .18 : .13;
   }
 
   addRipple(cx, cy) {
@@ -417,6 +433,10 @@ export class CardScene {
   }
 
   flip() { this.flipTarget = this.flipTarget ? 0 : 1; }
+  // 抽卡/登场动画：intro=从黑暗里转身浮上来；否则原地转一圈，转到背面时换新卡
+  play({ intro = false, fade = false, onMid = null, onEnd = null } = {}) {
+    this.deal = { t: 0, dur: intro ? (fade ? 2.3 : 1.5) : 1.35, intro, fade, onMid, onEnd, midDone: !onMid };
+  }
 
   setCamEnv(tex) { this.U.uCamTex.value = tex || this.blank; this.U.uCamOn.value = tex ? 1 : 0; }
 
@@ -429,8 +449,35 @@ export class CardScene {
     const ft = this.flipTarget; this.flipT += (ft - this.flipT) * (1 - Math.exp(-dt * 5));
     const flipEase = this.flipT;
     const hop = Math.sin(Math.PI * flipEase) * .12;
-    this.card.rotation.set(-tilt.y * MAXA, tilt.x * MAXA + flipEase * Math.PI, 0);
-    this.card.position.z = hop;
+    let spin = 0, dz = 0, dy = 0, bloomUp = 0, pulse = 0;
+    const D = this.deal;
+    if (D) {
+      D.t += Math.max(0, Math.min(dt, this.dealClamp || 1 / 30));
+      const k = Math.min(1, D.t / D.dur);
+      let shineK;
+      if (D.intro) {
+        const e = 1 - Math.pow(1 - k, 4);
+        spin = -(1 - e) * Math.PI; dy = -(1 - e) * .32; dz = -(1 - e) * 1.1;
+        this.introK = D.fade ? THREE.MathUtils.smoothstep(k, 0, .6) : 1;
+        shineK = (k - .5) / .5;
+      } else {
+        const e = k < .5 ? 8 * k ** 4 : 1 - 8 * (1 - k) ** 4;
+        spin = e * Math.PI * 2; dz = Math.sin(Math.PI * k) * .3;
+        if (!D.midDone && k >= .5) { D.midDone = true; D.onMid?.(); }
+        shineK = (k - .62) / .38;
+      }
+      if (shineK > 0 && shineK < 1) {
+        this.U.uShine.value = -.95 + shineK * 1.9;
+        bloomUp = Math.sin(Math.PI * shineK);
+      } else this.U.uShine.value = -9;
+      pulse = Math.sin(Math.PI * Math.min(1, k * 1.15)) ** 2;
+      if (k >= 1) { this.deal = null; this.U.uShine.value = -9; this.introK = 1; const f = D.onEnd; f?.(); }
+    }
+    this.renderer.toneMappingExposure = .03 + .97 * this.introK ** 1.4;
+    this.backdrop.material.uniforms.uPulse.value = pulse * .6;
+    if (this.bloom) this.bloom.strength = this.bloomBase + bloomUp * .22;
+    this.card.rotation.set(-tilt.y * MAXA, tilt.x * MAXA + flipEase * Math.PI + spin, 0);
+    this.card.position.set(0, dy, hop + dz);
     this.card.updateMatrixWorld();
     // 光源跟着倾斜移动
     const LW3 = new THREE.Vector3(-.5 - tilt.x * .55, .72 + tilt.y * .45, .95).normalize();

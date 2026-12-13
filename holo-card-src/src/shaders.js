@@ -9,6 +9,7 @@ export const COMMON = /* glsl */`
 #define PI 3.14159265
 uniform float uTime;
 uniform vec2 uTilt;
+uniform float uShine;
 uniform vec3 uLightW;      // 世界空间光方向（指向光源）
 uniform vec3 uLightL;      // 卡片本地空间光方向
 uniform vec3 uViewL;       // 卡片本地空间里观察者方向
@@ -277,6 +278,13 @@ void main(){
     float s0 = dot(uv - .5, normalize(vec2(.8, .6))) - (uTilt.x*.8 - uTilt.y*.6) + .62;
     vec3 band = uDisp > 0. ? vec3(exp(-pow((s0-.012)*11.,2.)), exp(-pow(s0*11.,2.)), exp(-pow((s0+.012)*11.,2.))) : vec3(exp(-pow(s0*11.,2.)));
     col += band * uSweep * .07 * uLightCol * (.4 + .6*ao) * (uMat == 2 ? .5 : 1.);
+  }
+
+  // 抽卡时扫过整张卡的一道光
+  if (uShine > -5.) {
+    float s1 = dot(uv - .5, normalize(vec2(.75, .66))) - uShine;
+    float bS = exp(-pow(s1*6.,2.)), cS = exp(-pow(s1*28.,2.));
+    col += (bS*.14 + cS*.42) * vec3(1.,.95,.86) * (.45 + .55*ao) * (.6 + .6*fres + .4*tx.b);
   }
 
   // 燃烧边缘
@@ -665,6 +673,12 @@ void main(){
     vec3 band = uDisp > 0. ? vec3(exp(-pow((s0-.02)*w,2.)), exp(-pow(s0*w,2.)), exp(-pow((s0+.02)*w,2.))) : vec3(exp(-pow(s0*w,2.)));
     float core = exp(-pow(s0*40.,2.));
     col += (band*.035 + core*.03) * uSweep * uLightCol * (.6 + .8*dot(sc, vec3(.33)));
+  }
+  if (uShine > -5.) {
+    float s1 = dot(uv - .5, normalize(vec2(.75, .66))) - uShine;
+    vec3 bS = vec3(exp(-pow((s1-.01)*6.,2.)), exp(-pow(s1*6.,2.)), exp(-pow((s1+.01)*6.,2.)));
+    float cS = exp(-pow(s1*30.,2.));
+    col += (bS*.07 + cS*.2) * vec3(1.,.96,.9) * (.5 + .9*dot(sc, vec3(.33)));
   }
   gl_FragColor = vec4(col, 1.);
 }`;

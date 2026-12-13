@@ -202,6 +202,7 @@ async function useArt(canvasArt, opts = {}) {
     current = { res }; eyesFor = null; scene.eyes = null;
     scene.setArt(res, { video: opts.video || null, xf: opts.xf || [1, 1, 0, 0] });
     await apply();
+    if (!opts.silent) scene.play({ intro: true, onEnd: () => reveal(state.cfg.rarity) });
     if (res.depthSource === 'quick' && !opts.depth) toast('立体分析模型没能加载，先用了简化的深度，网络好时再传一次会更立体');
   } catch (e) { console.error(e); toast('这张图没能处理好，换一张试试'); }
   overlay.classList.remove('on'); busy = false;
@@ -237,7 +238,12 @@ function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add
 buildPanel();
 $('#file').onchange = (e) => { onFile(e.target.files[0]); e.target.value = ''; };
 $('#upBtn').onclick = () => $('#file').click();
-$('#rollBtn').onclick = () => { if (scene.flipTarget) scene.flip(); roll(); apply(); pulse(); };
+$('#rollBtn').onclick = () => {
+  if (busy || (scene.deal && !scene.deal.intro && !scene.deal.midDone)) return;
+  if (scene.flipTarget) { scene.flip(); $('#flipBtn').classList.remove('on'); }
+  roll(); pulse(); hideHint();
+  scene.play({ onMid: () => apply(), onEnd: () => reveal(state.cfg.rarity) });
+};
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => { state.mode = t.dataset.m; refreshPanel(); });
 $('#flipBtn').onclick = () => { scene.flip(); $('#flipBtn').classList.toggle('on', !!scene.flipTarget); };
 $('#sheetHandle').onclick = () => document.body.classList.toggle('open');
@@ -261,13 +267,25 @@ const stage = $('#stage');
 stage.addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drag'); });
 stage.addEventListener('dragleave', () => document.body.classList.remove('drag'));
 stage.addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drag'); onFile(e.dataTransfer.files[0]); });
+// 抽到 SR / SSR 时，画面中央浮现一行稀有度
+const RNAME = { SSR: '传说', SR: '史诗', R: '稀有', N: '普通' };
+let revealT = 0;
+function reveal(r) {
+  if (r !== 'SSR' && r !== 'SR') return;
+  const el = $('#reveal'); el.dataset.r = r;
+  el.querySelector('.rv-r').textContent = r; el.querySelector('.rv-s').textContent = RNAME[r];
+  el.classList.remove('on'); void el.offsetWidth; el.classList.add('on');
+  clearTimeout(revealT); revealT = setTimeout(() => el.classList.remove('on'), 2600);
+}
+function hideHint() { document.body.classList.add('hinted'); }
+['pointermove', 'touchstart', 'deviceorientation'].forEach(e => window.addEventListener(e, () => setTimeout(hideHint, 1800), { once: true, passive: true }));
 function pulse() { const b = $('#rollBtn'); b.classList.remove('pulse'); void b.offsetWidth; b.classList.add('pulse'); }
 scene.onTier = (t) => console.info('画质自动调整为', t);
 
 // ---------------- 循环 ----------------
 let last = performance.now(), paused = false, manual = false;
 function loop(now) {
-  const dt = Math.min(.05, (now - last) / 1000); last = now;
+  const dt = Math.max(0, Math.min(.05, (now - last) / 1000)); last = Math.max(last, now);
   if (!paused && !manual) {
     scene.camDark = cam.update(dt);
     scene.frame(dt, input.update(dt));
@@ -283,7 +301,8 @@ window.__debug = {
   setTilt(x, y) { input.override = new THREE.Vector2(x, y); },
   set(p) { const fx = { ...state.cfg.fx, ...(p.fx || {}) }; Object.assign(state.cfg, p); state.cfg.fx = fx; return apply(); },
   roll() { roll(true); return apply(); },
-  manual(on = true) { manual = on; scene.autoQ = !on; },
+  manual(on = true) { manual = on; scene.autoQ = !on; scene.dealClamp = on ? 10 : 1 / 30; },
+  finish() { if (scene.deal) { scene.deal.t = scene.deal.dur; scene.frame(0.0001, input.update(0.0001)); } },
   advance(s, steps = 1) { for (let i = 0; i < steps; i++) { const dt = s / steps; scene.frame(dt, input.update(dt)); } },
   quality(t) { scene.setQuality(t); scene.applyConfig(scene.cfg); },
   useArt, onFile,
@@ -300,12 +319,16 @@ window.__debug = {
       // 展示图左边有标题字，整体往右挪一点，倾斜时字也不被画框切掉
       const SHIFT = .035;
       const maps = preparedMaps(mi, di, SHIFT);
-      await useArt(frameCanvas(img, img.naturalWidth, img.naturalHeight, { shift: SHIFT }).canvas, maps);
+      await useArt(frameCanvas(img, img.naturalWidth, img.naturalHeight, { shift: SHIFT }).canvas, { ...maps, silent: true });
     } catch (e) {
       const d = demoScene(AW, AH);
-      await useArt(d.canvas, { depth: { d: d.depth, w: d.w, h: d.h } });
+      await useArt(d.canvas, { depth: { d: d.depth, w: d.w, h: d.h }, silent: true });
     }
   } catch (e) { console.error(e); showBusy('出了点问题：' + (e && e.message || e)); return; }
   window.__debug.ready = true;
+  // 开场：灯慢慢亮起，卡从暗处转身浮上来
+  scene.introK = 0; scene.play({ intro: true, fade: true, onEnd: () => reveal(state.cfg.rarity) });
+  document.body.classList.add('ready');
+  last = performance.now();
   requestAnimationFrame(loop);
 })();
