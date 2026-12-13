@@ -88,12 +88,40 @@ export class CardScene {
     this.deal = null; this.introK = 1;
     this.blank = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); this.blank.needsUpdate = true;
     this.U.uCamTex.value = this.blank;
+    this.vtfOK = this.probeVTF();
     this.buildBackdrop();
     this.setQuality(this.guessTier());
     this.resize();
     window.addEventListener('resize', () => this.resize());
     try { new ResizeObserver(() => this.resize()).observe(this.canvas.parentElement); } catch { }
     this.ft = []; this.autoQ = true;
+  }
+
+  // 有些手机显卡在顶点阶段读贴图会读错（读成 0），人物就被放到背景后面看不见。开场先测一次，读错就把人物摆成一层平的
+  probeVTF() {
+    try {
+      const tex = new THREE.DataTexture(new Uint8Array(4 * 4 * 4).fill(200), 4, 4, THREE.RGBAFormat);
+      tex.minFilter = THREE.LinearFilter; tex.magFilter = THREE.LinearFilter; tex.needsUpdate = true;
+      const m = new THREE.ShaderMaterial({
+        uniforms: { uT: { value: tex } },
+        vertexShader: 'uniform sampler2D uT; varying float vV; void main(){ vV = textureLod(uT, vec2(.5), 0.).r; gl_Position = vec4(0.,0.,0.,1.); gl_PointSize = 4.; }',
+        fragmentShader: 'varying float vV; void main(){ gl_FragColor = vec4(vV, 0., 0., 1.); }',
+        depthTest: false, depthWrite: false,
+      });
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3));
+      const sc = new THREE.Scene(); const pt = new THREE.Points(g, m); pt.frustumCulled = false; sc.add(pt);
+      const rt = new THREE.WebGLRenderTarget(4, 4);
+      const prevT = this.renderer.toneMapping; this.renderer.toneMapping = THREE.NoToneMapping;
+      this.renderer.setRenderTarget(rt); this.renderer.setClearColor(0x000000, 1); this.renderer.clear();
+      this.renderer.render(sc, new THREE.Camera());
+      const px = new Uint8Array(4 * 16); this.renderer.readRenderTargetPixels(rt, 0, 0, 4, 4, px);
+      this.renderer.setRenderTarget(null); this.renderer.toneMapping = prevT; this.renderer.setClearColor(0x050506, 1);
+      rt.dispose(); tex.dispose(); m.dispose(); g.dispose();
+      let mx = 0; for (let i = 0; i < 16; i++) mx = Math.max(mx, px[i * 4]);
+      const ok = mx > 150 && mx < 250;
+      if (!ok) console.warn('顶点读贴图不可靠，人物改为平的一层', mx);
+      return ok;
+    } catch (e) { return true; }
   }
 
   guessTier() {
@@ -274,7 +302,7 @@ export class CardScene {
     if (video) { art.colorSpace = THREE.SRGBColorSpace; art.minFilter = THREE.LinearFilter; art.generateMipmaps = false; }
     this.texs = {
       art, artBlur: canvasTex(res.artBlur), bg: canvasTex(res.bg), bgBlur: canvasTex(res.bgBlur),
-      sd: dataTex({ data: res.subjData, w: LW, h: LH }), det: dataTex({ data: res.detData, w: LW, h: LH }), bgd: dataTex({ data: res.bgDepth, w: res.bgW, h: res.bgH }, false),
+      sd: dataTex({ data: res.subjData, w: LW, h: LH }), sdv: dataTex({ data: res.subjData, w: LW, h: LH }, false), det: dataTex({ data: res.detData, w: LW, h: LH }), bgd: dataTex({ data: res.bgDepth, w: res.bgW, h: res.bgH }, false),
       still: video ? canvasTex(res.art) : null,
     };
     this.texs.art.anisotropy = 8;
@@ -308,8 +336,8 @@ export class CardScene {
     // 主体层 + 厚度壳层 + 破框
     const sGeo = new THREE.PlaneGeometry(1, 1, sx, sy);
     const mkSubj = (shell, brk) => this.mat(S.SUBJ_VERT, S.SUBJ_FRAG, {
-      uSD: { value: tx.sd }, uDet: { value: tx.det }, uArt: { value: tx.art }, uArtBlur: { value: tx.artBlur }, uWin: { value: this.winTex || this.blank },
-      uArtXf: { value: new THREE.Vector4(...this.artXf) }, uPush: { value: .02 }, uSway: { value: 1 }, uShell: { value: shell }, uShellStep: { value: .01 }, uShellN: { value: this.tier.shells },
+      uSD: { value: tx.sd }, uSDv: { value: tx.sdv }, uDet: { value: tx.det }, uArt: { value: tx.art }, uArtBlur: { value: tx.artBlur }, uWin: { value: this.winTex || this.blank },
+      uArtXf: { value: new THREE.Vector4(...this.artXf) }, uPush: { value: .02 }, uVtf: { value: this.vtfOK === false ? 0 : 1 }, uFlatZ: { value: this.subjZ }, uSway: { value: 1 }, uShell: { value: shell }, uShellStep: { value: .01 }, uShellN: { value: this.tier.shells },
       uRim: { value: 1 }, uBreak: { value: brk }, uWinBottom: { value: WIN.v0 + .03 }, uA2C: { value: this.tier.msaa ? 1 : 0 },
       uEyes: { value: [new THREE.Vector4(), new THREE.Vector4()] }, uEyeOn: { value: 0 },
     }, brk ? { alphaToCoverage: !!this.tier.msaa } : { ...STENCIL_IN, alphaToCoverage: !!this.tier.msaa });

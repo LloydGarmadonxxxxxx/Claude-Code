@@ -429,6 +429,16 @@ export async function processArt(artCanvas, { depth: givenDepth, matte: givenMat
     if (xx >= 0 && yy >= 0 && xx < iw && yy < ih) known[i] = holeUp[yy * iw + xx] > .08 ? 0 : 1;
   }
   const filled = pushPull(vals, known, BW, BH, 3);
+  // 洞里不要一整块平均色：混进一层很虚的原图，倾斜露出来时像景深里的背景，识别出问题时画面也还在
+  {
+    const sc = mk(BW, BH), sg2 = sc.getContext('2d');
+    sg2.filter = 'blur(26px)'; sg2.drawImage(artCanvas, ox, oy, iw, ih); sg2.filter = 'none';
+    const sp = sg2.getImageData(0, 0, BW, BH).data;
+    for (let y = oy; y < oy + ih; y++) for (let x = ox; x < ox + iw; x++) {
+      const i = y * BW + x; if (known[i]) continue;
+      for (let c = 0; c < 3; c++) filled[i * 3 + c] = filled[i * 3 + c] * .55 + sp[i * 4 + c] * .78 * .45;
+    }
+  }
   // 原图区域保持清晰，补全区域保持平滑
   // 补出来的地方加上和原图差不多的细颗粒，不像一块抹平的色块
   let gs = 0, gn = 0;

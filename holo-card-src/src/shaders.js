@@ -322,7 +322,7 @@ uniform sampler2D uBgD;
 uniform float uPad, uCamD, uZNear, uZFar;
 varying vec2 vUv; varying vec2 vCuv; varying float vZ;
 void main(){
-  float d = texture(uBgD, uv).r;
+  float d = textureLod(uBgD, uv, 0.).r;
   float z = mix(uZFar, uZNear, d);
   vec2 cuv = uv*(1.+2.*uPad) - uPad;
   float s = (uCamD - z) / uCamD;
@@ -421,14 +421,15 @@ void main(){
 // ---------------------------------------------------------------------------
 // 主体层（人物/物体），带厚度壳层与破框
 export const SUBJ_VERT = /* glsl */`
-uniform sampler2D uSD;
-uniform float uCamD, uZNear, uZFar, uPush, uSway, uShell, uShellStep;
+uniform sampler2D uSDv;
+uniform float uCamD, uZNear, uZFar, uPush, uSway, uShell, uShellStep, uVtf, uFlatZ;
 varying vec2 vUv; varying vec3 vWPos; varying float vZ; varying float vStr;
 void main(){
-  vec4 sd = texture(uSD, uv);
+  vec4 sd = textureLod(uSDv, uv, 0.);
   vec2 te = vec2(3./${SDW}., 3./${SDH}.);
-  vStr = max(abs(texture(uSD, uv+vec2(te.x,0.)).r - texture(uSD, uv-vec2(te.x,0.)).r), abs(texture(uSD, uv+vec2(0.,te.y)).r - texture(uSD, uv-vec2(0.,te.y)).r));
-  float z = mix(uZFar, uZNear, sd.r) + uPush - uShell*uShellStep;
+  vStr = max(abs(textureLod(uSDv, uv+vec2(te.x,0.), 0.).r - textureLod(uSDv, uv-vec2(te.x,0.), 0.).r), abs(textureLod(uSDv, uv+vec2(0.,te.y), 0.).r - textureLod(uSDv, uv-vec2(0.,te.y), 0.).r));
+  float z = (uVtf > .5 ? mix(uZFar, uZNear, sd.r) : uFlatZ + .06) + uPush - uShell*uShellStep;
+  if (uVtf < .5) vStr = 0.;
   float edgeW = 1. - smoothstep(.0, .55, sd.a);
   vec2 sw = vec2(vnoise(uv*3.2 + vec2(uTime*.45, 0.)) - .5, vnoise(uv*3.2 + vec2(17., uTime*.38)) - .5);
     sw *= uSway * edgeW * .008 * smoothstep(.0, .25, uv.y);
