@@ -61,7 +61,7 @@ export class CardScene {
     this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.renderer.toneMappingExposure = 1.0;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.setClearColor(0x2b2c30, 1);
+    this.renderer.setClearColor(0x050506, 1);
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(26, 1, .1, 20);
     this.card = new THREE.Group();
@@ -91,6 +91,7 @@ export class CardScene {
     this.setQuality(this.guessTier());
     this.resize();
     window.addEventListener('resize', () => this.resize());
+    try { new ResizeObserver(() => this.resize()).observe(this.canvas.parentElement); } catch { }
     this.ft = []; this.autoQ = true;
   }
 
@@ -129,43 +130,59 @@ export class CardScene {
     this.renderer.setSize(w, h, false);
     this.composer?.setPixelRatio(this.renderer.getPixelRatio());
     this.composer?.setSize(w, h);
-    this.camera.aspect = w / h;
-    const fov = THREE.MathUtils.degToRad(this.camera.fov);
-    const narrow = w / h < .7;
-    const needH = CH * (narrow ? 1.12 : 1.2), needW = CW * (narrow ? 1.14 : 1.3);
-    const dist = Math.max(needH / 2 / Math.tan(fov / 2), needW / 2 / (Math.tan(fov / 2) * this.camera.aspect));
-    this.camera.position.set(0, 0, dist); this.camera.lookAt(0, 0, 0); this.camera.updateProjectionMatrix();
-    this.U.uCamD.value = dist;
+    this.vw = w; this.vh = h;
     if (this.glassMat) this.glassMat.uniforms.uRes.value.set(w * this.renderer.getPixelRatio(), h * this.renderer.getPixelRatio());
-    if (this.backdrop) { const hh = 2 * Math.tan(fov / 2) * (dist + 1.4); this.backdrop.scale.set(hh * this.camera.aspect * 1.1, hh * 1.1, 1); }
+    this.insetT = this.insetFn ? this.insetFn() : [0, 0];
+    if (this.inset == null) this.inset = this.insetT.slice();
+    this.applyView();
+  }
+
+  // 卡放在底部玻璃控件上方那块区域的正中；画面本身铺满整屏，玻璃底下也能透出背景
+  applyView() {
+    const w = this.vw, h = this.vh; if (!w) return;
+    const [ib, ir] = this.inset || [0, 0];
+    const ih = Math.max(160, Math.min(h, h - ib)), iw = Math.max(160, Math.min(w, w - ir));
+    const aspect = iw / ih;
+    const fov = THREE.MathUtils.degToRad(this.camera.fov);
+    const narrow = aspect < .7;
+    const needH = CH * (narrow ? 1.12 : 1.24), needW = CW * (narrow ? 1.14 : 1.4);
+    const dist = Math.max(needH / 2 / Math.tan(fov / 2), needW / 2 / (Math.tan(fov / 2) * aspect));
+    this.camera.aspect = aspect;
+    this.camera.position.set(0, 0, dist); this.camera.lookAt(0, 0, 0);
+    if (ih < h - .5 || iw < w - .5) this.camera.setViewOffset(iw, ih, 0, 0, w, h); else this.camera.clearViewOffset();
+    this.camera.updateProjectionMatrix();
+    this.U.uCamD.value = dist;
+    if (this.backdrop) {
+      const hh = 2 * Math.tan(fov / 2) * (dist + 1.4), f = Math.max(2 * h / ih - 1, 2 * w / iw - 1);
+      this.backdrop.scale.set(hh * aspect * 1.1 * f, hh * 1.1 * f, 1);
+      this.backdrop.material.uniforms.uZoom.value = f;
+    }
   }
 
   // ---------- 背景舞台 ----------
   buildBackdrop() {
     const m = new THREE.ShaderMaterial({
-      uniforms: { uTilt: this.U.uTilt, uCol: { value: new THREE.Vector3(.3, .25, .4) }, uTime: this.U.uTime, uFlip: { value: 0 }, uArtCol: { value: new THREE.Vector3(.2, .18, .16) }, uPulse: { value: 0 } },
+      uniforms: { uTilt: this.U.uTilt, uCol: { value: new THREE.Vector3(.3, .25, .4) }, uTime: this.U.uTime, uFlip: { value: 0 }, uArtCol: { value: new THREE.Vector3(.2, .18, .16) }, uPulse: { value: 0 }, uZoom: { value: 1 } },
       vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-      fragmentShader: `uniform vec2 uTilt; uniform vec3 uCol; uniform float uTime; uniform vec3 uArtCol; uniform float uPulse; varying vec2 vUv;
+      fragmentShader: `uniform vec2 uTilt; uniform vec3 uCol; uniform float uTime; uniform vec3 uArtCol; uniform float uPulse; uniform float uZoom; varying vec2 vUv;
         float sdb(vec2 p, vec2 b, float r){ vec2 q=abs(p)-b+r; return length(max(q,0.))+min(max(q.x,q.y),0.)-r; }
-        void main(){ vec2 p = vUv - .5; float r = length(p*vec2(1.,.8));
-          // 灰色无缝影棚墙：中间被柔光打亮，往四周慢慢暗下去，下方是墙和地面相接的弧
-          vec2 q = p - vec2(0., .08); float rr = length(q*vec2(.85,.72));
-          vec3 wall = vec3(.112,.113,.118) + (uCol - vec3(.29))*.06;
-          vec3 c = mix(wall, wall*.3, smoothstep(.05, .72, rr));
-          c += vec3(1.,.985,.96)*.035*exp(-rr*rr*9.);
-          float sw = smoothstep(-.18, -.42, p.y);
-          c = mix(c, c*1.12 + .006, sw*(1.-smoothstep(.2,.7,abs(p.x))));
-          c *= 1. - .1*smoothstep(-.3, -.5, p.y);
+        void main(){ vec2 p = (vUv - .5) * uZoom; float r = length(p*vec2(1.,.8));
+          // 暗色展厅：卡背后一池很暖很淡的光，四周沉到近黑
+          vec2 q = p - vec2(0., .06); float rr = length(q*vec2(.92,.74));
+          vec3 warm = uCol*.2 + vec3(.014,.011,.007);
+          vec3 c = mix(warm, vec3(.004,.004,.005), smoothstep(.0, .58, rr));
+          c += vec3(1.,.93,.82)*.012*exp(-rr*rr*14.);
+          c *= .9 + .1*smoothstep(.5, -.5, p.y);
           // 卡背后一圈很淡的光晕，颜色取自画面本身，像展柜里的背光
           vec2 hp = p - vec2(uTilt.x*.02, -.02 - uTilt.y*.02);
           float hr = length(hp*vec2(1.,.72));
-          c += uArtCol * (.07 + .32*uPulse) * exp(-hr*hr*22.);
+          c += uArtCol * (.1 + .4*uPulse) * exp(-hr*hr*24.);
           // 顶上一束很窄的柔光打下来
           float bw = .1 + (.5 - p.y)*.22;
-          c += vec3(1.,.97,.93) * .014 * smoothstep(bw, 0., abs(p.x + (p.y-.5)*.04)) * smoothstep(-.35, .5, p.y);
+          c += vec3(1.,.95,.86) * .012 * smoothstep(bw, 0., abs(p.x + (p.y-.5)*.04)) * smoothstep(-.35, .5, p.y);
           vec2 sp = p - vec2(-uTilt.x*.03 + .02, uTilt.y*.03 - .035);
           float sh = smoothstep(.16, -.06, sdb(sp*vec2(1.,1.), vec2(.17,.24), .03));
-          c *= 1. - sh*.55;
+          c *= 1. - sh*.7;
           float g = fract(sin(dot(vUv*vec2(1271.1, 913.3), vec2(12.9898,78.233)))*43758.5453);
           c += (g-.5)*.006;
           gl_FragColor = vec4(c, 1.); }`,
@@ -445,6 +462,9 @@ export class CardScene {
 
   // ---------- 每帧 ----------
   frame(dt, tilt) {
+    if (this.insetT && this.inset && (Math.abs(this.inset[0] - this.insetT[0]) > .3 || Math.abs(this.inset[1] - this.insetT[1]) > .3)) {
+      const k = Math.min(1, dt * 9); this.inset[0] += (this.insetT[0] - this.inset[0]) * k; this.inset[1] += (this.insetT[1] - this.inset[1]) * k; this.applyView();
+    }
     this.time += dt; const t = this.time; this.U.uTime.value = t;
     this.tilt.copy(tilt);
     const cfg = this.cfg; if (!cfg) return;

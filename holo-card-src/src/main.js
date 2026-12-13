@@ -95,6 +95,22 @@ catch (e) {
   window.__nogl = 1;
   throw e;
 }
+// 卡要居中在底部玻璃控件上方；打开设置时跟着平滑上移
+scene.insetFn = () => {
+  const H = window.innerHeight; let top = H;
+  for (const e of [$('.dock .actions'), $('.dock .caption')]) {
+    if (!e || !e.offsetHeight) continue;
+    const ty = parseFloat((getComputedStyle(e).translate || '').split(' ')[1]) || 0;
+    top = Math.min(top, e.getBoundingClientRect().top - ty);
+  }
+  const open = document.body.classList.contains('open'), wide = window.innerWidth >= 900;
+  if (open && !wide) {
+    const p = $('.panel'); top = Math.min(top, H - (parseFloat(getComputedStyle(p).bottom) || 0) - p.offsetHeight);
+  }
+  return [Math.max(0, H - top + 12), open && wide ? 420 : 0];
+};
+new MutationObserver(() => { scene.insetT = scene.insetFn(); }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
+scene.resize();
 const input = new TiltInput($('#stage'), { onTap: (x, y) => scene.addRipple(x, y) });
 const cam = new CamEnv();
 let current = null, eyesFor = null, busy = false;
