@@ -308,7 +308,8 @@ void main(){
   vec2 uv = vP / vec2(CW, CH) + .5;
   vec3 N = normalize(vWN); vec3 V = normalize(cameraPosition - vWPos); vec3 R = reflect(-V, N);
   vec3 H = normalize(uLightW + V);
-  vec3 col = uTint * (env(R)*.6 + uLightCol*pow(max(dot(N,H),0.),40.)*.9 + uAmbCol*.06);
+  float brush = .88 + .12*fract(sin(floor(vP.y*900.)*12.9898)*43758.5453);
+  vec3 col = uTint * brush * (env(R)*.75 + uLightCol*(pow(max(dot(N,H),0.),36.)*1.1 + pow(max(dot(N,H),0.),6.)*.08) + uAmbCol*.1);
 
   if (uBurn > 0.) col *= .25;
   gl_FragColor = vec4(col, 1.);
@@ -673,6 +674,13 @@ void main(){
     vec3 band = uDisp > 0. ? vec3(exp(-pow((s0-.02)*w,2.)), exp(-pow(s0*w,2.)), exp(-pow((s0+.02)*w,2.))) : vec3(exp(-pow(s0*w,2.)));
     float core = exp(-pow(s0*40.,2.));
     col += (band*.035 + core*.03) * uSweep * uLightCol * (.6 + .8*dot(sc, vec3(.33)));
+  }
+  // 影棚柔光箱在玻璃上的倒影：一块很淡、边缘柔和的长方形，跟着倾斜滑过
+  {
+    vec2 sb = uv - vec2(.5 - uTilt.x*.95, .74 + uTilt.y*.75);
+    sb = mat2(.94, -.34, .34, .94) * sb;
+    float box = smoothstep(.3, .16, abs(sb.x)) * smoothstep(.12, .05, abs(sb.y));
+    col += box * (.028 + .03*uGlass) * uLightCol;
   }
   if (uShine > -5.) {
     float s1 = dot(uv - .5, normalize(vec2(.75, .66))) - uShine;

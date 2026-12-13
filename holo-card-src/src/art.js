@@ -118,7 +118,24 @@ export function frameTexture(cfg) {
   for (let i = 0; i < 8; i++) { h.strokeStyle = gray(.5 + i * .017); h.lineWidth = 26 - i * 3; rrect(h, 12, 12, TW - 24, TH - 24, R); h.stroke(); }
   // 双细线边框（烫印）
   both((c, col) => { c.strokeStyle = col; c.lineWidth = 2.4; rrect(c, 40, 40, TW - 80, TH - 80, R - 14); c.stroke(); });
-  both((c, col) => { c.strokeStyle = col; c.lineWidth = 1.2; rrect(c, 50, 50, TW - 100, TH - 100, R - 20); c.stroke(); });
+  both((c, col) => { c.strokeStyle = col; c.lineWidth = 1.2; rrect(c, 54, 54, TW - 108, TH - 108, R - 22); c.stroke(); });
+  // 两道边线之间一圈极小的微缩字，像证书和钞票的防伪边，凑近才看得清
+  {
+    const micro = `HOLO CARD · 立体卡牌 · ${String(serial || '').replace(/\s/g, '')} · ${rarity} · `;
+    const run = (c, col, x0, y0, len, ang) => {
+      c.save(); c.translate(x0, y0); c.rotate(ang); c.fillStyle = col; c.font = `500 12px "Noto Serif SC", serif`; c.textBaseline = 'middle'; c.textAlign = 'left';
+      const unit = c.measureText(micro).width; let x = 0; while (x < len) { c.fillText(micro, x, 0); x += unit; }
+      c.restore();
+    };
+    const m = 47, inset = 70;
+    both((c, col) => {
+      c.save(); c.beginPath(); c.rect(inset, m - 6, TW - inset * 2, 12); c.rect(inset, TH - m - 6, TW - inset * 2, 12); c.rect(m - 6, inset, 12, TH - inset * 2); c.rect(TW - m - 6, inset, 12, TH - inset * 2); c.clip();
+      const k = c === h ? gray(.56) : 'rgb(150,150,150)';
+      run(c, k, inset, m, TW - inset * 2, 0); run(c, k, TW - inset, TH - m, TW - inset * 2, Math.PI);
+      run(c, k, TW - m, inset, TH - inset * 2, Math.PI / 2); run(c, k, m, TH - inset, TH - inset * 2, -Math.PI / 2);
+      c.restore();
+    });
+  }
 
   // 信息区、名字区：极浅的下沉，边缘柔和
   const ny0 = Y(NAME.v1), ny1 = Y(NAME.v0), nx0 = X(.07), nx1 = X(.93);
@@ -169,12 +186,12 @@ export function frameTexture(cfg) {
     c.textAlign = al; return total;
   };
   // 名字：宋体、字距拉开
-  const nameFont = fs => `700 ${fs}px "Noto Serif SC", "Songti SC", "STSong", serif`;
+  const nameFont = fs => `500 ${fs}px "Noto Serif SC", "Songti SC", "STSong", serif`;
   both((c, col) => {
     c.fillStyle = col; c.textAlign = 'center'; c.textBaseline = 'middle';
-    let fs = 52, sp = fs * .16; c.font = nameFont(fs);
+    let fs = 46, sp = fs * .34; c.font = nameFont(fs);
     const w = t => [...t].reduce((a, ch) => a + c.measureText(ch).width, 0) + sp * ([...t].length - 1);
-    while (w(name) > (nx1 - nx0) - 300 && fs > 30) { fs -= 2; sp = fs * .12; c.font = nameFont(fs); }
+    while (w(name) > (nx1 - nx0) - 300 && fs > 30) { fs -= 2; sp = fs * .24; c.font = nameFont(fs); }
     spaced(c, name, TW / 2, cy, sp);
   });
   // 名字两侧：细线收尾
@@ -185,12 +202,12 @@ export function frameTexture(cfg) {
   });
   // 左上：稀有度字样；右上：元素记号
   // 描述：细字，居中
-  h.font = `500 29px "Noto Serif SC", serif`; h.textAlign = 'center'; h.textBaseline = 'top';
+  h.font = `500 26px "Noto Serif SC", serif`; h.textAlign = 'center'; h.textBaseline = 'top';
   const lines = wrapText(h, desc || '', ix1 - ix0 - 120).slice(0, 2);
   fo.font = h.font; fo.textAlign = 'center'; fo.textBaseline = 'top';
   h.fillStyle = gray(.55); fo.fillStyle = 'rgb(180,180,180)';
   const dy0 = iy1 - 96, top0 = iy0 + (dy0 - iy0) / 2 - lines.length * 23 + 4;
-  lines.forEach((l, i) => { const yy = top0 + i * 46; spaced(h, l, TW / 2, yy, 3); spaced(fo, l, TW / 2, yy, 3); });
+  lines.forEach((l, i) => { const yy = top0 + i * 44; spaced(h, l, TW / 2, yy, 6); spaced(fo, l, TW / 2, yy, 6); });
   // 分隔：中间一个小菱形
   const dy = iy1 - 96;
   both((c, col) => {

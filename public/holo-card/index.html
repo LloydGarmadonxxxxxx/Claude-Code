@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-  <meta name="theme-color" content="#07080b">
+  <meta name="theme-color" content="#2b2c30">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <title>立体卡牌</title>
   <link rel="icon" href="./assets/favicon-D9Ke6cxu.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@500;700;900&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=Cinzel:wght@700&family=Noto+Sans+SC:wght@400;500;700;900&family=Noto+Serif+SC:wght@500;700;900&display=swap" rel="stylesheet">
 
   <script type="importmap">
   {
@@ -20,17 +20,17 @@
     }
   }
   </script>
-  <script type="module" crossorigin src="./assets/index-CUSscD9O.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-DMun3Hiu.css">
+  <script type="module" crossorigin src="./assets/index-BwU4AT2-.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-CDk69j3i.css">
 </head>
 <body data-mode="random">
   <div id="stage"><canvas id="c"></canvas></div>
   <div id="grain"></div>
-  <div id="reveal" aria-hidden="true"><div class="rv-l"></div><div class="rv-r">SSR</div><div class="rv-s">传说</div><div class="rv-l"></div></div>
+  <div id="reveal" aria-hidden="true"><div class="rv-chip"><span class="rv-r">SSR</span><span class="rv-s">传说</span></div></div>
   <div id="hint">移动鼠标或倾斜手机，看它的立体感</div>
 
   <div class="top">
-    <div class="brand"><i></i>立体卡牌<span id="rarityBadge">SSR</span></div>
+    <div class="brand"><span id="rarityBadge" class="b-grade">SSR</span><span class="b-body"><b>立体卡牌</b><i id="serialTxt">No.007 / 050</i></span></div>
     <div class="sp"></div>
     <button class="ib" id="gyroBtn" hidden><svg viewBox="0 0 24 24"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M3.5 8.5c-1.3 2.3-1.3 4.7 0 7M20.5 8.5c1.3 2.3 1.3 4.7 0 7"/></svg><span>体感</span></button>
     <button class="ib" id="camBtn" title="用前置摄像头给金属边框做环境反射，画面不上传"><svg viewBox="0 0 24 24"><path d="M4 8h3l1.6-2.2h6.8L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.4"/></svg><span>镜面反射</span></button>
@@ -51,6 +51,10 @@
       <button class="btn more" onclick="document.body.classList.toggle('open')" aria-label="设置"><svg viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
     </div>
     <div class="tabs"><button class="tab on" data-m="random">随机</button><button class="tab" data-m="custom">自定义</button></div>
+    <div class="label-head" aria-hidden="true">
+      <div class="lh-band"><span class="lh-grade" id="lhGrade">SSR</span><span class="lh-word" id="lhWord">传说</span></div>
+      <div class="lh-body"><div class="lh-name" id="lhName">永夜·不归</div><div class="lh-meta"><span id="lhSerial">No.007 / 050</span><svg id="lhBar" viewBox="0 0 120 22" preserveAspectRatio="none"></svg></div></div>
+    </div>
     <div class="scroll">
       <div id="randomPane">
         <div class="hint">点一项把它锁住，再点“抽一张”只换没锁的部分。支持图片和短视频。</div>

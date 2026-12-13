@@ -61,7 +61,7 @@ export class CardScene {
     this.renderer.toneMapping = THREE.NeutralToneMapping;
     this.renderer.toneMappingExposure = 1.0;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.setClearColor(0x07080b, 1);
+    this.renderer.setClearColor(0x2b2c30, 1);
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(26, 1, .1, 20);
     this.card = new THREE.Group();
@@ -148,23 +148,26 @@ export class CardScene {
       fragmentShader: `uniform vec2 uTilt; uniform vec3 uCol; uniform float uTime; uniform vec3 uArtCol; uniform float uPulse; varying vec2 vUv;
         float sdb(vec2 p, vec2 b, float r){ vec2 q=abs(p)-b+r; return length(max(q,0.))+min(max(q.x,q.y),0.)-r; }
         void main(){ vec2 p = vUv - .5; float r = length(p*vec2(1.,.8));
-          // 影棚：顶上一盏柔光，往四周自然衰减到近黑
-          vec2 q = p - vec2(0., .1); float rr = length(q*vec2(.9,.75));
-          vec3 c = mix(uCol*.5, vec3(.008,.008,.01), smoothstep(.0, .6, rr));
-          c += uCol*.06*exp(-rr*6.);
-          c *= .92 + .08*smoothstep(.5, -.5, p.y);
+          // 灰色无缝影棚墙：中间被柔光打亮，往四周慢慢暗下去，下方是墙和地面相接的弧
+          vec2 q = p - vec2(0., .08); float rr = length(q*vec2(.85,.72));
+          vec3 wall = vec3(.112,.113,.118) + (uCol - vec3(.29))*.06;
+          vec3 c = mix(wall, wall*.3, smoothstep(.05, .72, rr));
+          c += vec3(1.,.985,.96)*.035*exp(-rr*rr*9.);
+          float sw = smoothstep(-.18, -.42, p.y);
+          c = mix(c, c*1.12 + .006, sw*(1.-smoothstep(.2,.7,abs(p.x))));
+          c *= 1. - .1*smoothstep(-.3, -.5, p.y);
           // 卡背后一圈很淡的光晕，颜色取自画面本身，像展柜里的背光
           vec2 hp = p - vec2(uTilt.x*.02, -.02 - uTilt.y*.02);
           float hr = length(hp*vec2(1.,.72));
-          c += uArtCol * (.16 + .5*uPulse) * exp(-hr*hr*26.);
+          c += uArtCol * (.07 + .32*uPulse) * exp(-hr*hr*22.);
           // 顶上一束很窄的柔光打下来
           float bw = .1 + (.5 - p.y)*.22;
-          c += vec3(1.,.96,.9) * .022 * smoothstep(bw, 0., abs(p.x + (p.y-.5)*.04)) * smoothstep(-.35, .5, p.y);
+          c += vec3(1.,.97,.93) * .014 * smoothstep(bw, 0., abs(p.x + (p.y-.5)*.04)) * smoothstep(-.35, .5, p.y);
           vec2 sp = p - vec2(-uTilt.x*.03 + .02, uTilt.y*.03 - .035);
-          float sh = smoothstep(.14, -.05, sdb(sp*vec2(1.,1.), vec2(.17,.24), .03));
-          c *= 1. - sh*.6;
+          float sh = smoothstep(.16, -.06, sdb(sp*vec2(1.,1.), vec2(.17,.24), .03));
+          c *= 1. - sh*.55;
           float g = fract(sin(dot(vUv*vec2(1271.1, 913.3), vec2(12.9898,78.233)))*43758.5453);
-          c += (g-.5)*.012;
+          c += (g-.5)*.006;
           gl_FragColor = vec4(c, 1.); }`,
       depthWrite: false,
     });
@@ -374,7 +377,7 @@ export class CardScene {
     fu.uFoilType.value = FOIL[cfg.foilPattern];
     const fa = { stars: [.55, .35], ice: [-.5, .3], scales: [.5, -.35], waves: [-.45, -.3], guilloche: [.4, .4] }[cfg.foilPattern];
     fu.uFoilAngle.value.set(...fa);
-    this.edgeMat.uniforms.uTint.value.set(...lin(cfg.material === 'matte' ? [.1, .1, .1] : cfg.material === 'metal' ? TINT[cfg.rarity] : FOILC[cfg.rarity].map(x => x * .8)));
+    this.edgeMat.uniforms.uTint.value.set(...lin(({ SSR: [1, .8, .48], SR: [.96, .83, .7], R: [.84, .86, .9], N: [.6, .6, .62] })[cfg.rarity] || [.8, .8, .8]));  // 刷金边，像高级扑克牌的烫金切口
     const lift = fx.breakout ? .075 : .02;
     fu.uLift.value = fx.breakout ? lift + .03 : 0;
     const gu = this.glassMat.uniforms;

@@ -125,6 +125,14 @@ function buildPanel() {
   bindTxt('#t-name', 'name'); bindTxt('#t-desc', 'desc'); bindTxt('#t-atk', 'atk', true); bindTxt('#t-def', 'def', true);
 }
 
+const RNAME = { SSR: '传说', SR: '史诗', R: '稀有', N: '普通' };
+// 标签上的条码：由编号算出来，每张卡不一样
+function barcode(str) {
+  let a = [...str].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) | 0, 7), x = 0, out = '';
+  const rnd = () => { a = (a * 1103515245 + 12345) | 0; return ((a >>> 16) & 32767) / 32767; };
+  while (x < 118) { const w = rnd() < .6 ? 1 : rnd() < .7 ? 2 : 3; out += `<rect x="${x}" y="0" width="${w * .9}" height="22"/>`; x += w + (rnd() < .6 ? 1.2 : 2.4); }
+  return out;
+}
 function refreshPanel() {
   const c = state.cfg;
   document.body.dataset.mode = state.mode;
@@ -144,7 +152,9 @@ function refreshPanel() {
   const set = (id, v) => { const el = $(id); if (document.activeElement !== el) el.value = v; };
   set('#t-name', c.name); set('#t-desc', c.desc); set('#t-atk', c.atk); set('#t-def', c.def);
   $('#rollBtn .rb-sub').textContent = state.locks.size ? `已锁定 ${state.locks.size} 项` : '全部随机';
-  $('#rarityBadge').textContent = c.rarity; $('#rarityBadge').dataset.r = c.rarity;
+  $('#rarityBadge').textContent = c.rarity; document.body.dataset.r = c.rarity;
+  $('#serialTxt').textContent = c.serial; $('#lhGrade').textContent = c.rarity; $('#lhWord').textContent = RNAME[c.rarity];
+  $('#lhName').textContent = c.name; $('#lhSerial').textContent = c.serial; $('#lhBar').innerHTML = barcode(c.serial + c.name);
 }
 
 // 卡框文字要等字体就绪再画，不然会先闪一下默认字体
@@ -267,8 +277,7 @@ const stage = $('#stage');
 stage.addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('drag'); });
 stage.addEventListener('dragleave', () => document.body.classList.remove('drag'));
 stage.addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('drag'); onFile(e.dataTransfer.files[0]); });
-// 抽到 SR / SSR 时，画面中央浮现一行稀有度
-const RNAME = { SSR: '传说', SR: '史诗', R: '稀有', N: '普通' };
+// 抽到 SR / SSR 时，画面中央落下一枚评级标签
 let revealT = 0;
 function reveal(r) {
   if (r !== 'SSR' && r !== 'SR') return;
