@@ -332,7 +332,7 @@ void main(){
 }`;
 
 export const BG_FRAG = /* glsl */`
-uniform sampler2D uBg, uBgBlur, uBgD, uSD, uVid;
+uniform sampler2D uBg, uBgBlur, uBgD, uSD, uVid, uWin;
 uniform vec4 uVidXf; uniform float uVidOn;
 uniform float uPad, uDof, uFocus, uShadowOn, uSubjZ, uFlash, uRain, uDaynight;
 uniform int uElem; // 0 无 1 火 2 水 3 雷 4 冰
@@ -359,6 +359,13 @@ void main(){
   // 光照（按天色）
   vec3 lit = uAmbCol*.72 + uLightCol*(.2 + .34*max(dot(N, uLightL), 0.));
   c *= mix(vec3(1.), lit, .55);
+  // 空气透视：越远越暗、越灰，层次拉开
+  float far = smoothstep(.62, .05, d);
+  c = mix(c, mix(vec3(lum), c, .75) * .62 + uAmbCol*.02, far * .55);
+  // 窗框在里面投下的影子：贴着窗口边缘最暗，朝光的一侧更宽
+  vec2 ao2 = -uLightL.xy / max(uLightL.z, .35) * .028 * (.5 - vZ);
+  float inWin = texture(uWin, cuv + ao2).g;
+  c *= mix(.32, 1., smoothstep(.0, .85, inWin));
 
   // 倾斜换时间
   if (uDaynight > 0.) {
@@ -728,6 +735,9 @@ void main(){
     vec2 h = hash22(vec2(k, aSeed.x*100.));
     p += (vec3(h, hash21(h)) - .5) * .04;
     vA = step(.7, hash21(vec2(k, aSeed.y))) ;
+  } else if (uMode > 5.5) {
+    p.x += sin(t*.07 + aSeed.x*20.)*.02; p.y += cos(t*.05 + aSeed.y*20.)*.015;
+    vA = .55 + .45*sin(uTime*.35 + aSeed.w*30.);
   } else {
     life = fract(aSeed.w*9.1 + t*(.25 + aSeed.x*.35));
     p.y += life * .16 * (.6 + aSeed.z);
@@ -738,7 +748,7 @@ void main(){
   vec4 mv = modelViewMatrix * vec4(p, 1.);
   float size = uSize * (.5 + aSeed.z) * uPR / -mv.z;
   if (uMode > 3.5 && uMode < 4.5) size *= .6;
-  gl_PointSize = min(size, 28.*uPR);
+  gl_PointSize = min(size, (uMode > 5.5 ? 140. : 28.)*uPR);
   gl_Position = projectionMatrix * mv;
 }`;
 
@@ -753,9 +763,10 @@ void main(){
   vec3 c = uCol;
   if (uMode > 1.5 && uMode < 2.5) { a = smoothstep(.5, .4, d) * (smoothstep(.25, .45, d) + .15); }
   else if (uMode > 2.5 && uMode < 3.5) { a = smoothstep(.5, .1, d); }
+  else if (uMode > 5.5) { a = smoothstep(.5, .3, d); a *= a * (.8 + .2*smoothstep(.2, .45, d)); }
   else { a = smoothstep(.5, .0, d); a *= a; }
   if (uMode > .5 && uMode < 1.5) c = mix(vec3(2.2,1.,.32), vec3(1.1,.25,.06), vLife);
-  if (uMode > 4.5) c = mix(vec3(4.5,2.,.5), vec3(1.8,.3,.05), vLife);
+  if (uMode > 4.5 && uMode < 5.5) c = mix(vec3(4.5,2.,.5), vec3(1.8,.3,.05), vLife);
   if (uMode > 3.5 && uMode < 4.5) c = vec3(1.3,1.5,2.4);
   float l = a * vA * uInt;
   if (l < .003) discard;
@@ -786,4 +797,29 @@ void main(){
   float core = smoothstep(.25, 0., abs(vUv.x - .5));
   vec3 c = vec3(1.6,1.8,3.2)*a*a + vec3(4.)*core;
   gl_FragColor = vec4(c * uInt, 1.);
+}`;
+
+// 窗口内壁：像画框的衬板一样往里退进去，倾斜时能看到内壁和一圈金边
+export const WALL_VERT = /* glsl */`
+varying vec3 vN; varying float vD; varying vec3 vP;
+void main(){ vN = normal; vD = uv.y; vP = position; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }`;
+export const WALL_FRAG = /* glsl */`
+uniform vec3 uTint;
+varying vec3 vN; varying float vD; varying vec3 vP;
+void main(){
+  vec3 N = normalize(vN);
+  vec3 V = normalize(uViewL);
+  vec3 L = normalize(uLightL);
+  float ndl = max(dot(N, L), 0.);
+  vec3 H = normalize(L + V);
+  float nh = max(dot(N, H), 0.);
+  float back = smoothstep(.0, 1., vD);
+  float grain = .88 + .12*vnoise(vec2((vP.x + vP.y)*900., vD*4.));
+  vec3 c = vec3(.02,.018,.016) * (uAmbCol*.7 + uLightCol*(.2 + ndl*1.1)) * grain * (1. - back*.8);
+  c += uLightCol * (pow(nh, 50.)*.06 + pow(nh, 8.)*.01) * (1. - back);
+  float lip = smoothstep(.2, .08, vD);
+  vec3 gold = uTint * (uAmbCol*.25 + uLightCol*(.18 + ndl*.75)) + uTint*uLightCol*pow(nh, 26.)*1.1;
+  c = mix(c, gold, lip);
+  c += uTint * .05 * smoothstep(.05, .0, vD);
+  gl_FragColor = vec4(c, 1.);
 }`;

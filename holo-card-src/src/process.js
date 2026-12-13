@@ -390,7 +390,7 @@ export async function processArt(artCanvas, { depth: givenDepth, matte: givenMat
   for (let i = 0; i < N; i++) {
     const k = Math.min(1, dist[i] / vol), bulge = Math.sqrt(k * (2 - k));
     const det = 0;   // 细节只用来打光，不推动几何（推几何会让细长部分弯曲、撕裂）
-    subD[i] = Math.max(t, sAvg + (low[i] - sAvg) * .6) + bulge * .08 + det;
+    subD[i] = Math.max(t, sAvg + (low[i] - sAvg) * .6) + bulge * .1 + det;
   }
   blur(subD, LW, LH, 1);
   // 主体范围

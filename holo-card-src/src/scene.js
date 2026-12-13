@@ -11,7 +11,8 @@ import { windowPoints, windowMask, frameTexture, backTexture, WIN, TW, TH } from
 import { LW, LH, PAD } from './process.js';
 
 const T = 0.016;          // 卡片厚度
-const ZN = -0.03, ZF = -0.42;
+const ZN = -0.03, ZF = -0.56;
+const WALL_D = 0.05;   // 窗口内壁的深度
 const MAXA = THREE.MathUtils.degToRad(23);
 export const TIERS = {
   high: { pr: 2, msaa: 4, bloom: true, seg: [170, 238], shells: 6, dust: 460, fx: 520 },
@@ -204,6 +205,30 @@ export class CardScene {
     // 模板：窗口
     const st = new THREE.Mesh(new THREE.ShapeGeometry(winShape), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp }));
     st.renderOrder = 0; g.add(st);
+    // 窗口内壁
+    {
+      const P = winPts.map(([u, v]) => [(u - .5) * CW, (v - .5) * CH]);
+      if (P.length > 2 && Math.hypot(P[0][0] - P[P.length - 1][0], P[0][1] - P[P.length - 1][1]) < 1e-5) P.pop();
+      const n = P.length; let area = 0;
+      for (let i = 0; i < n; i++) { const a = P[i], b = P[(i + 1) % n]; area += a[0] * b[1] - b[0] * a[1]; }
+      const sgn = area > 0 ? 1 : -1;
+      const segN = P.map((a, i) => { const b = P[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1; return [-dy / l * sgn, dx / l * sgn]; });
+      const vN = P.map((_, i) => { const a = segN[(i - 1 + n) % n], b = segN[i]; const x = a[0] + b[0], y = a[1] + b[1], l = Math.hypot(x, y) || 1; return [x / l, y / l]; });
+      const pos = [], nor = [], uvs = [], idx = [];
+      for (let i = 0; i < n; i++) {
+        const [x, y] = P[i], [nx, ny] = vN[i];
+        pos.push(x, y, 0, x, y, -WALL_D); nor.push(nx, ny, 0, nx, ny, 0); uvs.push(i / n, 0, i / n, 1);
+        const j = (i + 1) % n, a = i * 2, b = j * 2;
+        idx.push(a, a + 1, b, b, a + 1, b + 1);
+      }
+      const wg = new THREE.BufferGeometry();
+      wg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      wg.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+      wg.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+      wg.setIndex(idx);
+      if (!this.wallMat) this.wallMat = this.mat(S.WALL_VERT, S.WALL_FRAG, { uTint: { value: new THREE.Vector3(.9, .72, .45) } }, { ...STENCIL_IN, side: THREE.DoubleSide });
+      const wall = new THREE.Mesh(wg, this.wallMat); wall.renderOrder = 3; wall.frustumCulled = false; g.add(wall);
+    }
     // 卡框
     if (!this.frameMat) {
       this.frameMat = this.mat(S.FRAME_VERT, S.FRAME_FRAG, {
@@ -237,6 +262,7 @@ export class CardScene {
     this.winTex = dataTex(windowMask(style), false);
     this.glassMat.uniforms.uWin.value = this.winTex;
     if (this.subjMats) this.subjMats.forEach(m => m.uniforms.uWin.value = this.winTex);
+    if (this.bgMat) this.bgMat.uniforms.uWin.value = this.winTex;
     this.style = style;
     this.buildEmbers(outer);
   }
@@ -276,7 +302,7 @@ export class CardScene {
     this.bgMat = this.mat(S.BG_VERT, S.BG_FRAG, {
       uBg: { value: tx.bg }, uBgBlur: { value: tx.bgBlur }, uBgD: { value: tx.bgd }, uSD: { value: tx.sd },
       uVid: { value: this.video ? tx.art : this.blank }, uVidXf: { value: new THREE.Vector4(...this.artXf) }, uVidOn: { value: this.video ? 1 : 0 },
-      uSubjZ: { value: this.subjZ },
+      uSubjZ: { value: this.subjZ }, uWin: { value: this.winTex || this.blank },
     }, STENCIL_IN);
     const bg = new THREE.Mesh(bgGeo, this.bgMat); bg.renderOrder = 1; bg.frustumCulled = false; g.add(bg);
     // 主体层 + 厚度壳层 + 破框
@@ -317,6 +343,10 @@ export class CardScene {
     this.dust = this.points(this.tier.dust, [-.33, -.24, -.4], [.33, .36, .015], 0, STENCIL_IN);
     this.dust.material.uniforms.uSize.value = 5; this.dust.material.uniforms.uCol.value.set(1.2, 1.1, .95);
     g.add(this.dust);
+    // 最前面一层：贴着玻璃、失焦的光斑，倾斜时移动最多
+    this.bokeh = this.points(9, [-.3, -.38, -.028], [.3, .42, -.006], 6, STENCIL_IN);
+    this.bokeh.material.uniforms.uSize.value = 80; this.bokeh.material.uniforms.uCol.value.set(.02, .018, .015); this.bokeh.renderOrder = 7;
+    g.add(this.bokeh);
     // 元素粒子
     this.fxPts = this.points(this.tier.fx, [-.32, -.24, -.36], [.32, .36, .0], 1, STENCIL_IN);
     g.add(this.fxPts);
@@ -394,7 +424,8 @@ export class CardScene {
     fu.uFoilType.value = FOIL[cfg.foilPattern];
     const fa = { stars: [.55, .35], ice: [-.5, .3], scales: [.5, -.35], waves: [-.45, -.3], guilloche: [.4, .4] }[cfg.foilPattern];
     fu.uFoilAngle.value.set(...fa);
-    this.edgeMat.uniforms.uTint.value.set(...lin(({ SSR: [1, .8, .48], SR: [.96, .83, .7], R: [.84, .86, .9], N: [.6, .6, .62] })[cfg.rarity] || [.8, .8, .8]));  // 刷金边，像高级扑克牌的烫金切口
+    this.edgeMat.uniforms.uTint.value.set(...lin(({ SSR: [1, .8, .48], SR: [.96, .83, .7], R: [.84, .86, .9], N: [.6, .6, .62] })[cfg.rarity] || [.8, .8, .8]));
+    this.wallMat?.uniforms.uTint.value.copy(this.edgeMat.uniforms.uTint.value);  // 刷金边，像高级扑克牌的烫金切口
     const lift = fx.breakout ? .075 : .02;
     fu.uLift.value = fx.breakout ? lift + .03 : 0;
     const gu = this.glassMat.uniforms;
@@ -528,6 +559,7 @@ export class CardScene {
       const bi = this.beamOn ? (.11 + dusk * .08 - night * .04) : 0;
       this.beams.forEach(b => { b.uniforms.uCol.value.set(...bc); b.uniforms.uInt.value = bi; });
       this.dust.material.uniforms.uCol.value.set(...bc.map(v => v * .42));
+      this.bokeh?.material.uniforms.uCol.value.set(...bc.map(v => v * .022));
     }
     // 闪电
     if (cfg.element === 'thunder' && this.bolt) {
