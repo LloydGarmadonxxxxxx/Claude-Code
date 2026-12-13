@@ -195,3 +195,5 @@ body.ready .dock .actions { transition-delay: 1.6s, 1.6s, 0s; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+
+.ver { margin: 26px 0 6px; text-align: center; font-size: 11px; letter-spacing: .02em; color: rgba(255,255,255,.28); font-variant-numeric: tabular-nums; }

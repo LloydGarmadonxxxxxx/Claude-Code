@@ -95,6 +95,7 @@ catch (e) {
   window.__nogl = 1;
   throw e;
 }
+{ const v = $('#ver'); const upd = () => { if (v) v.textContent = `版本 ${__BUILD__} · ${({ high: '高画质', mid: '标准画质', low: '省电画质' })[scene.tierName] || ''}${scene.vtfOK === false ? ' · 兼容模式' : ''}`; }; upd(); setInterval(upd, 3000); }
 // 卡要居中在底部玻璃控件上方；打开设置时跟着平滑上移
 scene.insetFn = () => {
   const H = window.innerHeight; let top = H;

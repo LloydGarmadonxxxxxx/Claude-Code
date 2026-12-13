@@ -34,6 +34,27 @@ function dataTex(d, mip = true) {
   t.generateMipmaps = mip; t.minFilter = mip ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter; t.magFilter = THREE.LinearFilter;
   t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true; return t;
 }
+// 在 CPU 上把深度写进网格顶点（不在显卡顶点阶段读贴图，所有手机都一样稳）
+function sampleRGBA(data, w, h, u, v, ch) {
+  const x = Math.min(w - 1, Math.max(0, u * w - .5)), y = Math.min(h - 1, Math.max(0, v * h - .5));
+  const x0 = Math.floor(x), y0 = Math.floor(y), x1 = Math.min(w - 1, x0 + 1), y1 = Math.min(h - 1, y0 + 1), fx = x - x0, fy = y - y0;
+  const g = (xx, yy) => data[(yy * w + xx) * 4 + ch] / 255;
+  return (g(x0, y0) * (1 - fx) + g(x1, y0) * fx) * (1 - fy) + (g(x0, y1) * (1 - fx) + g(x1, y1) * fx) * fy;
+}
+function bakeSubj(geo, data, w, h) {
+  const uv = geo.attributes.uv, n = uv.count, a = new Float32Array(n * 3), tx = 3 / w, ty = 3 / h;
+  for (let i = 0; i < n; i++) {
+    const u = uv.getX(i), v = uv.getY(i), S = (uu, vv) => sampleRGBA(data, w, h, uu, vv, 0);
+    a[i * 3] = S(u, v); a[i * 3 + 1] = sampleRGBA(data, w, h, u, v, 3);
+    a[i * 3 + 2] = Math.max(Math.abs(S(u + tx, v) - S(u - tx, v)), Math.abs(S(u, v + ty) - S(u, v - ty)));
+  }
+  geo.setAttribute('aSD', new THREE.BufferAttribute(a, 3));
+}
+function bakeBg(geo, data, w, h) {
+  const uv = geo.attributes.uv, n = uv.count, a = new Float32Array(n);
+  for (let i = 0; i < n; i++) a[i] = sampleRGBA(data, w, h, uv.getX(i), uv.getY(i), 0);
+  geo.setAttribute('aBD', new THREE.BufferAttribute(a, 1));
+}
 function canvasTex(c, srgb = true) { const t = new THREE.CanvasTexture(c); if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.minFilter = THREE.LinearMipmapLinearFilter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; return t; }
 
 const STENCIL_IN = { stencilWrite: true, stencilRef: 1, stencilFunc: THREE.EqualStencilFunc, stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: THREE.KeepStencilOp };
@@ -88,7 +109,7 @@ export class CardScene {
     this.deal = null; this.introK = 1;
     this.blank = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); this.blank.needsUpdate = true;
     this.U.uCamTex.value = this.blank;
-    this.vtfOK = this.probeVTF();
+    this.vtfOK = this.probeVTF(); this.mobile = matchMedia('(pointer: coarse)').matches;
     this.buildBackdrop();
     this.setQuality(this.guessTier());
     this.resize();
@@ -327,6 +348,7 @@ export class CardScene {
     const tx = this.texs;
     // 背景层
     const bgGeo = new THREE.PlaneGeometry(1, 1, Math.round(sx * .7), Math.round(sy * .7));
+    bakeBg(bgGeo, this.art.bgDepth, this.art.bgW, this.art.bgH);
     this.bgMat = this.mat(S.BG_VERT, S.BG_FRAG, {
       uBg: { value: tx.bg }, uBgBlur: { value: tx.bgBlur }, uBgD: { value: tx.bgd }, uSD: { value: tx.sd },
       uVid: { value: this.video ? tx.art : this.blank }, uVidXf: { value: new THREE.Vector4(...this.artXf) }, uVidOn: { value: this.video ? 1 : 0 },
@@ -335,12 +357,14 @@ export class CardScene {
     const bg = new THREE.Mesh(bgGeo, this.bgMat); bg.renderOrder = 1; bg.frustumCulled = false; g.add(bg);
     // 主体层 + 厚度壳层 + 破框
     const sGeo = new THREE.PlaneGeometry(1, 1, sx, sy);
+    bakeSubj(sGeo, this.art.subjData, LW, LH);
+    const a2c = !!this.tier.msaa && !this.mobile; // 手机上不用 alpha-to-coverage，部分显卡会把人物整层丢掉
     const mkSubj = (shell, brk) => this.mat(S.SUBJ_VERT, S.SUBJ_FRAG, {
       uSD: { value: tx.sd }, uSDv: { value: tx.sdv }, uDet: { value: tx.det }, uArt: { value: tx.art }, uArtBlur: { value: tx.artBlur }, uWin: { value: this.winTex || this.blank },
-      uArtXf: { value: new THREE.Vector4(...this.artXf) }, uPush: { value: .02 }, uVtf: { value: this.vtfOK === false ? 0 : 1 }, uFlatZ: { value: this.subjZ }, uSway: { value: 1 }, uShell: { value: shell }, uShellStep: { value: .01 }, uShellN: { value: this.tier.shells },
-      uRim: { value: 1 }, uBreak: { value: brk }, uWinBottom: { value: WIN.v0 + .03 }, uA2C: { value: this.tier.msaa ? 1 : 0 },
+      uArtXf: { value: new THREE.Vector4(...this.artXf) }, uPush: { value: .02 }, uSway: { value: 1 }, uShell: { value: shell }, uShellStep: { value: .01 }, uShellN: { value: this.tier.shells },
+      uRim: { value: 1 }, uBreak: { value: brk }, uWinBottom: { value: WIN.v0 + .03 }, uA2C: { value: a2c ? 1 : 0 },
       uEyes: { value: [new THREE.Vector4(), new THREE.Vector4()] }, uEyeOn: { value: 0 },
-    }, brk ? { alphaToCoverage: !!this.tier.msaa } : { ...STENCIL_IN, alphaToCoverage: !!this.tier.msaa });
+    }, brk ? { alphaToCoverage: a2c } : { ...STENCIL_IN, alphaToCoverage: a2c });
     this.subjMats = [];
     this.shellMeshes = [];
     for (let i = this.tier.shells; i >= 1; i--) {
