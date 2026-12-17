@@ -1,6 +1,6 @@
-import { Grove } from './scene.js';
-import { makeMatrix, drawCode, decodeImageFile, byteLength, hashString, MAX_BYTES } from './qr.js';
-import { SEASONS, ORDER, seasonByDate } from './seasons.js';
+import { Grove } from './scene.js?v=1797528096';
+import { makeMatrix, drawCode, decodeImageFile, byteLength, hashString, MAX_BYTES } from './qr.js?v=1797528096';
+import { SEASONS, ORDER, seasonByDate } from './seasons.js?v=1797528096';
 
 const $ = (id) => document.getElementById(id);
 let canvas = $('stage');

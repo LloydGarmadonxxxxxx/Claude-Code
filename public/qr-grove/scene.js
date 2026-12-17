@@ -1,6 +1,6 @@
 // 3D 场景：像素方块组成的二维码，切换后长成一棵立体像素树
-import * as THREE from './vendor/three.module.min.js';
-import { rng } from './qr.js';
+import * as THREE from './vendor/three.module.min.js?v=1797528096';
+import { rng } from './qr.js?v=1797528096';
 
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const smooth = (x) => { x = clamp01(x); return x * x * (3 - 2 * x); };
@@ -160,7 +160,7 @@ export class Grove {
             let cIso, hIso;
             if (isGrass) {
               cIso = new THREE.Color(season.grass[(rand() * season.grass.length) | 0]);
-              hIso = 0.35 + edge * 0.55 + rand() * 0.55 + (fin ? 0.25 : 0);
+              hIso = 0.3 + edge * 0.35 + rand() * 0.35 + (fin ? 0.2 : 0);
             } else {
               cIso = new THREE.Color(season.stone[(rand() * season.stone.length) | 0]);
               hIso = 0.16 + rand() * 0.06;
@@ -225,7 +225,7 @@ export class Grove {
     const parts = [];
     for (let i = 0; i < f.count; i++) {
       parts.push({
-        x: (rand() - 0.5) * W, y: rand() * this.treeH * 1.1, z: (rand() - 0.5) * W,
+        x: (rand() - 0.5) * this.treeR * 2.6, y: rand() * this.treeH * 1.1, z: (rand() - 0.5) * this.treeR * 2.6,
         ph: rand() * Math.PI * 2, sp: 0.6 + rand() * 0.8,
         s: tree.v * (f.kind === 'float' ? 0.45 : 0.55 + rand() * 0.4),
         color: new THREE.Color(f.colors[(rand() * f.colors.length) | 0]),
@@ -405,7 +405,7 @@ export class Grove {
         tmpQ.identity();
       } else {
         p.y -= dt * f.speed * p.sp * (this.treeH / 18);
-        if (p.y < 0.2) { p.y = H; p.x = (Math.random() - 0.5) * W; p.z = (Math.random() - 0.5) * W; }
+        if (p.y < 0.2) { const rr = this.treeR * 1.3; p.y = H * (0.55 + Math.random() * 0.45); p.x = (Math.random() - 0.5) * rr * 2; p.z = (Math.random() - 0.5) * rr * 2; }
         x = p.x + Math.sin(t * 0.9 * p.sp + p.ph) * f.sway;
         z = p.z + Math.cos(t * 0.7 * p.sp + p.ph) * f.sway * 0.6;
         y = p.y;
@@ -576,7 +576,7 @@ function buildTree(season, S, seed) {
       const y = j * v;
       const t = (y - base) / H;
       const tierF = (t * tiers) % 1;
-      const rr = Rb * (1 - t) * (0.55 + 0.45 * (1 - tierF)) + v * 0.6;
+      const rr = Rb * (1 - t * 0.92) * (0.3 + 0.7 * (1 - tierF)) + v * 0.6;
       const ri = Math.ceil(rr / v) + 1;
       for (let i = -ri; i <= ri; i++) for (let k = -ri; k <= ri; k++) {
         const x = i * v, z = k * v;
@@ -587,32 +587,43 @@ function buildTree(season, S, seed) {
     }
   } else {
     const blossom = type === 'blossom';
-    const trunkTop = S * (blossom ? 0.5 : 0.46);
-    const R = S * (blossom ? 0.38 : 0.34);
+    const trunkTop = S * (blossom ? 0.3 : 0.32);
+    const R = S * (blossom ? 0.42 : 0.38);
     radius = R;
-    const cy = trunkTop + R * (blossom ? 0.45 : 0.62);
-    // 树干，底部略粗
-    branch(new THREE.Vector3(0, -0.2, 0), new THREE.Vector3(0, trunkTop, 0), S * 0.055, S * 0.035);
-    branch(new THREE.Vector3(0, -0.2, 0), new THREE.Vector3(0, S * 0.06, 0), S * 0.085, S * 0.05);
-    blobs.push({ c: new THREE.Vector3(0, cy, 0), r: R * (blossom ? 0.78 : 0.82), sy: blossom ? 0.7 : 0.9 });
-    const nb = 5 + ((rand() * 3) | 0);
-    for (let b = 0; b < nb; b++) {
-      const a = (b / nb) * Math.PI * 2 + rand() * 0.7;
-      const out = R * (blossom ? 0.78 : 0.6) * (0.8 + rand() * 0.4);
-      const up = cy + (rand() - 0.35) * R * (blossom ? 0.35 : 0.6);
-      const end = new THREE.Vector3(Math.cos(a) * out, up, Math.sin(a) * out);
-      const startY = trunkTop * (0.75 + rand() * 0.3);
-      branch(new THREE.Vector3(0, startY, 0), end.clone().multiplyScalar(0.8).setY(lerp(startY, end.y, 0.85)), S * 0.03, S * 0.014);
-      blobs.push({ c: end, r: R * (blossom ? 0.5 : 0.48) * (0.85 + rand() * 0.35), sy: blossom ? 0.75 : 0.9 });
+    const cy = S * (blossom ? 0.62 : 0.66);
+    // 树干，底部略粗，到上面分成几根主枝
+    branch(new THREE.Vector3(0, -0.2, 0), new THREE.Vector3(0, trunkTop, 0), S * 0.06, S * 0.045);
+    branch(new THREE.Vector3(0, -0.2, 0), new THREE.Vector3(0, S * 0.05, 0), S * 0.09, S * 0.06);
+    const limbs = 3 + ((rand() * 2) | 0);
+    const limbEnds = [];
+    for (let l = 0; l < limbs; l++) {
+      const a = (l / limbs) * Math.PI * 2 + rand() * 0.8;
+      const reach = R * (0.35 + rand() * 0.2);
+      const e = new THREE.Vector3(Math.cos(a) * reach, cy - R * (0.05 + rand() * 0.2), Math.sin(a) * reach);
+      branch(new THREE.Vector3(0, trunkTop - S * 0.02, 0), e, S * 0.04, S * 0.022);
+      limbEnds.push(e);
     }
-    // 顶部一团
-    blobs.push({ c: new THREE.Vector3((rand() - 0.5) * R * 0.3, cy + R * (blossom ? 0.42 : 0.55), (rand() - 0.5) * R * 0.3), r: R * 0.5, sy: 0.85 });
+    // 树冠：很多团叶子散在一个扁椭球壳上，形状像云
+    blobs.push({ c: new THREE.Vector3(0, cy + R * 0.1, 0), r: R * 0.6, sy: 0.8 });
+    const nb = 9 + ((rand() * 4) | 0);
+    for (let b = 0; b < nb; b++) {
+      const a = (b / nb) * Math.PI * 2 + rand() * 0.6;
+      const lift = rand() * 2 - 1;
+      const out = R * (blossom ? 0.72 : 0.62) * Math.sqrt(1 - lift * lift * 0.5) * (0.8 + rand() * 0.35);
+      const c = new THREE.Vector3(Math.cos(a) * out, cy + lift * R * (blossom ? 0.28 : 0.38), Math.sin(a) * out);
+      blobs.push({ c, r: R * (0.34 + rand() * 0.16), sy: blossom ? 0.72 : 0.85 });
+      // 枝从最近的主枝伸过去
+      let best = limbEnds[0];
+      for (const le of limbEnds) if (le.distanceTo(c) < best.distanceTo(c)) best = le;
+      branch(best, best.clone().lerp(c, 0.7), S * 0.022, S * 0.012);
+    }
+    blobs.push({ c: new THREE.Vector3((rand() - 0.5) * R * 0.3, cy + R * (blossom ? 0.38 : 0.5), (rand() - 0.5) * R * 0.3), r: R * 0.42, sy: 0.85 });
     let maxY = 0;
     for (const bl of blobs) maxY = Math.max(maxY, bl.c.y + bl.r * bl.sy);
     top = maxY + v;
-    const ext = R * 1.9;
+    const ext = R * 1.35;
     const imin = Math.floor(-ext / v), imax = Math.ceil(ext / v);
-    const jmin = Math.floor((trunkTop - R * 0.6) / v), jmax = Math.ceil(top / v);
+    const jmin = Math.floor((cy - R * 1.0) / v), jmax = Math.ceil(top / v);
     for (let i = imin; i <= imax; i++) for (let j = jmin; j <= jmax; j++) for (let k = imin; k <= imax; k++) {
       const x = i * v, y = j * v, z = k * v;
       let f = -1;
@@ -622,6 +633,7 @@ function buildTree(season, S, seed) {
         f = Math.max(f, 1 - d);
       }
       f += noise(x * 0.22, y * 0.22, z * 0.22) * 0.16 + noise(x * 0.6, y * 0.6, z * 0.6) * 0.07;
+      if (y < cy - R * 0.25) f -= 0.12; // 树冠底部更稀，露出枝干
       if (f > 0) put(i, j, k, 'leaf');
     }
   }
@@ -652,8 +664,8 @@ function buildTree(season, S, seed) {
       const dark = lerp(season.leafDark, 1.06, hf);
       color.multiplyScalar(dark);
       if (type === 'pine') {
-        if (!has(i, j + 1, k) && rand() > 0.18) color = new THREE.Color(season.snow[(rand() * season.snow.length) | 0]);
-        else if (rand() < 0.07) { color = new THREE.Color(season.lights[(rand() * season.lights.length) | 0]); glow = true; scale = 0.85; }
+        if (!has(i, j + 1, k) && rand() > 0.5) color = new THREE.Color(season.snow[(rand() * season.snow.length) | 0]);
+        else if (rand() < 0.085) { color = new THREE.Color(season.lights[(rand() * season.lights.length) | 0]); glow = true; scale = 0.85; }
       } else if (type === 'blossom' && rand() < 0.05) {
         color = cTop.set('#ffffff').clone();
       }
