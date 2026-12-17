@@ -3,7 +3,7 @@ import { makeMatrix, drawCode, decodeImageFile, byteLength, hashString, MAX_BYTE
 import { SEASONS, ORDER, seasonByDate } from './seasons.js';
 
 const $ = (id) => document.getElementById(id);
-const canvas = $('stage');
+let canvas = $('stage');
 const input = $('content');
 const dock = $('dock');
 const hint = $('hint');
@@ -34,9 +34,54 @@ const state = {
   if (s && SEASONS[s]) state.season = s;
 })();
 
-const grove = new Grove(canvas);
+if (location.search.includes('debug')) {
+  window.addEventListener('error', (e) => toast('错误：' + e.message + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno, 20000));
+  window.addEventListener('unhandledrejection', (e) => toast('错误：' + (e.reason && e.reason.message), 20000));
+}
+
+// 浏览器不支持 3D 时，退回到平面码（生成、识别、保存照样能用）
+class Flat2D {
+  constructor(cv) { this.canvas = cv; this.ctx = cv.getContext('2d'); this.dockPx = 0; this.is2D = true; }
+  build(m, season, seed) { this.img = drawCode(m, season.flat, 900, { finder: season.finder, seed }); }
+  rebuild(m, season, seed) { this.build(m, season, seed); }
+  setMode() {}
+  update() {}
+  drag() {}
+  resize() {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.canvas.width = innerWidth * dpr; this.canvas.height = innerHeight * dpr;
+    this.dpr = dpr;
+  }
+  render() {
+    const g = this.ctx, d = this.dpr || 1;
+    if (!this.img || !g) return;
+    g.setTransform(d, 0, 0, d, 0, 0);
+    g.clearRect(0, 0, innerWidth, innerHeight);
+    const availH = innerHeight - this.dockPx;
+    const size = Math.min(innerWidth * 0.86, availH * 0.8);
+    g.drawImage(this.img, (innerWidth - size) / 2, (availH - size) / 2 + 10, size, size);
+  }
+  snapshot(w, h) {
+    const out = document.createElement('canvas'); out.width = w; out.height = h;
+    const s = Math.min(w, h) * 0.8;
+    out.getContext('2d').drawImage(this.img, (w - s) / 2, (h - s) / 2, s, s);
+    return out;
+  }
+}
+
+let grove;
+try {
+  grove = new Grove(canvas);
+} catch (e) {
+  const fresh = canvas.cloneNode(false);
+  canvas.replaceWith(fresh);
+  canvas = fresh;
+  grove = new Flat2D(fresh);
+  grove.resize();
+  setTimeout(() => toast('这个浏览器打不开 3D 画面，先显示平面二维码。生成、识别和保存都还能用。', 6000), 300);
+}
 window.__grove = grove;
-grove.maxDpr = /Android|iPhone|iPad/i.test(navigator.userAgent) ? 2 : 2;
+grove.maxDpr = 2;
 
 function matrixFor(text) {
   return makeMatrix(text);
