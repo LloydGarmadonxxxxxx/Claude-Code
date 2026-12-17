@@ -1,7 +1,7 @@
-import { Grove } from './scene.js?v=1797531776';
-import { makeMatrix, drawCode, decodeImageFile, byteLength, hashString, MAX_BYTES } from './qr.js?v=1797531776';
-import { SEASONS, ORDER, seasonByDate } from './seasons.js?v=1797531776';
-import { SkyLayer, paintSky, paintGlare } from './sky.js?v=1797531776';
+import { Grove } from './scene.js?v=1797532336';
+import { makeMatrix, drawCode, decodeImageFile, byteLength, hashString, MAX_BYTES } from './qr.js?v=1797532336';
+import { SEASONS, ORDER, seasonByDate } from './seasons.js?v=1797532336';
+import { SkyLayer, paintSky, paintGlare, loadSkyImage } from './sky.js?v=1797532336';
 
 const $ = (id) => document.getElementById(id);
 let canvas = $('stage');
@@ -325,6 +325,7 @@ function wrap(g, text, x, y, maxW, lh, maxLines) {
 $('btnSavePoster').addEventListener('click', async (e) => {
   const b = e.currentTarget; b.disabled = true;
   try {
+    await loadSkyImage(SEASONS[state.season].sky.image?.src);
     await download(makePoster(), `qr-tree-${state.season}.png`);
     toast('海报已保存。右下角的码可以直接扫。');
   } finally { b.disabled = false; }
@@ -427,7 +428,7 @@ window.__debug = {
   advance(sec, step = 1 / 30) { for (let t = 0; t < sec; t += step) grove.update(step); grove.render(); syncSky(); },
   setMode, setSeason, applyText: (t) => { input.value = t; return applyText(t); },
   codeDataURL: (size = 900) => codeCanvas(size).toDataURL('image/png'),
-  posterDataURL: () => makePoster().toDataURL('image/png'),
+  posterDataURL: async () => { await loadSkyImage(SEASONS[state.season].sky.image?.src); return makePoster().toDataURL('image/png'); },
   state,
 };
 
@@ -439,3 +440,7 @@ grove.pop = 0;
 setMode(state.mode);
 requestAnimationFrame((t) => { last = t; frame(t); });
 window.__booted = true;
+// 当前季节的天空先下，其余的空闲时再下
+loadSkyImage(SEASONS[state.season].sky.image?.src).then(() => {
+  setTimeout(() => { for (const k of ORDER) loadSkyImage(SEASONS[k].sky.image?.src); }, 800);
+});

@@ -8,6 +8,7 @@ export const SEASONS = {
     leafHi: '#fff3f6', leafShade: '#b779b8',
     motes: ['#fff4d6', '#ffd9e6', '#ffffff'],
     sky: {
+      image: { src: 'sky/spring.webp?v=1797532336', sun: [0.03, 0.04], ax: 0.06, ay: 0, glare: 0.45, haze: 0.3 },
       stops: [[0, '#2a6fcf'], [0.32, '#5ea8ea'], [0.62, '#a9d7f4'], [0.86, '#f4ecf0'], [1, '#ffe2d4']],
       sun: { x: 0.16, y: 0.13, r: 0.55, color: '#fff3dc' },
       clouds: { count: 4, size: [0.2, 0.38], band: [0.42, 0.8], tall: 0.55, far: 5, farBand: [0.5, 0.92],
@@ -35,11 +36,12 @@ export const SEASONS = {
     leafHi: '#d9f77a', leafShade: '#1f6b5c',
     motes: ['#fffbe0', '#f6ffb8', '#ffffff'],
     sky: {
+      image: { src: 'sky/summer.webp?v=1797532336', sun: [0.03, 0.02], ax: 0.55, ay: 0, glare: 0.4, haze: 0.25 },
       stops: [[0, '#0b4fc2'], [0.3, '#2687ea'], [0.6, '#74c2fb'], [0.85, '#d6efff'], [1, '#f5fbff']],
       sun: { x: 0.2, y: 0.08, r: 0.5, color: '#fffbe6' },
       clouds: { count: 4, size: [0.26, 0.46], band: [0.6, 0.98], tall: 1.0, far: 3, farBand: [0.35, 0.6],
         lit: '#ffffff', mid: '#f0f6ff', shade: '#8ea9d2', rim: '#ffffff', base: '#a9d6fa' },
-      rays: 0.1, haze: '#ffffff', hazeA: 0.45, glare: 1, flare: '#cfe8ff', ink: 'dark',
+      rays: 0.1, haze: '#ffffff', hazeA: 0.45, glare: 1, flare: '#cfe8ff', ink: 'light', hintInk: 'dark',
     },
     flat: ['#287a25', '#2e7d28', '#2a8723', '#35862e'],
     finder: ['#1e691c', '#227020', '#227b1f'],
@@ -57,11 +59,12 @@ export const SEASONS = {
   },
   autumn: {
     key: 'autumn', zh: '秋', name: '枫', hint: '叶子红了',
-    light: [-0.95, 0.62, 0.72], sunColor: '#ffc68a', sunI: 2.4, ambI: 0.45, hemi: ['#9aa8e8', '#ffb37a', 1.15],
+    light: [0.9, 0.55, -0.55], sunColor: '#ffc68a', sunI: 2.4, ambI: 0.45, hemi: ['#9aa8e8', '#ffb37a', 1.15],
     soil: ['#7a4a30', '#573322'], groundIso: '#d9a640',
     leafHi: '#ffe27a', leafShade: '#8e2b46',
     motes: ['#ffd38a', '#ffb070', '#fff0c8'],
     sky: {
+      image: { src: 'sky/autumn.webp?v=1797532336', sun: [0.877, 0.88], ax: 0.9, ay: 1, glare: 0.5, haze: 0.2 },
       stops: [[0, '#26306f'], [0.26, '#5d4c9e'], [0.5, '#c76a93'], [0.7, '#ff9a6a'], [0.88, '#ffc77a'], [1, '#ffe3a1']],
       sun: { x: 0.14, y: 0.66, r: 0.62, color: '#ffd59a' },
       clouds: { count: 5, size: [0.22, 0.42], band: [0.3, 0.62], tall: 0.25, far: 5, farBand: [0.12, 0.45],
@@ -89,6 +92,7 @@ export const SEASONS = {
     leafHi: '#4fa07a', leafShade: '#0d2f3f',
     motes: ['#d8ecff', '#ffffff', '#ffe7b0'],
     sky: {
+      image: { src: 'sky/winter.webp?v=1797532336', sun: [0.754, 0.18], ax: 0.76, ay: 0, glare: 0.3, haze: 0.12 },
       stops: [[0, '#050a26'], [0.3, '#0f1f55'], [0.58, '#24418a'], [0.82, '#4f7cbf'], [1, '#8fc2e2']],
       sun: { x: 0.8, y: 0.15, r: 0.32, color: '#cfe2ff' },
       clouds: { count: 3, size: [0.2, 0.36], band: [0.55, 0.86], tall: 0.2, far: 4, farBand: [0.35, 0.7],
