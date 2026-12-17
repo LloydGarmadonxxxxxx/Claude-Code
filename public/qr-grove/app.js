@@ -401,3 +401,4 @@ grove.build(matrix, SEASONS[state.season], seed());
 grove.pop = 0;
 setMode(state.mode);
 requestAnimationFrame((t) => { last = t; frame(t); });
+window.__booted = true;

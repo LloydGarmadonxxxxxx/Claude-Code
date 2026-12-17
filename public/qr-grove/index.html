@@ -71,5 +71,13 @@
 
   <script src="vendor/jsQR.js"></script>
   <script type="module" src="app.js"></script>
+  <script>
+    setTimeout(function () {
+      if (window.__booted) return;
+      var t = document.getElementById('toast');
+      t.textContent = '页面没加载完整，刷新一下试试。';
+      t.className = 'toast show';
+    }, 6000);
+  </script>
 </body>
 </html>
