@@ -1,6 +1,7 @@
-import { Grove } from './scene.js?v=1797528096';
-import { makeMatrix, drawCode, decodeImageFile, byteLength, hashString, MAX_BYTES } from './qr.js?v=1797528096';
-import { SEASONS, ORDER, seasonByDate } from './seasons.js?v=1797528096';
+import { Grove } from './scene.js?v=1797531776';
+import { makeMatrix, drawCode, decodeImageFile, byteLength, hashString, MAX_BYTES } from './qr.js?v=1797531776';
+import { SEASONS, ORDER, seasonByDate } from './seasons.js?v=1797531776';
+import { SkyLayer, paintSky, paintGlare } from './sky.js?v=1797531776';
 
 const $ = (id) => document.getElementById(id);
 let canvas = $('stage');
@@ -125,6 +126,7 @@ function setSeason(k) {
   state.season = k;
   paintSeasonUI();
   grove.rebuild(matrix, SEASONS[k], seed());
+  skyLayer.set(SEASONS[k]);
   if (state.mode === 'tree') toast(SEASONS[k].hint);
 }
 
@@ -262,7 +264,24 @@ function makePoster() {
   g.fillStyle = 'rgba(42,37,32,0.12)';
   for (let y = 11; y < H; y += 24) for (let x = 11; x < W; x += 24) g.fillRect(x, y, 2, 2);
   const shot = grove.snapshot(W, 1060, 'tree');
-  g.drawImage(shot, 0, 30);
+  const sky = SEASONS[state.season].sky;
+  if (sky && grove.m !== undefined) {
+    // 海报上半部分铺满天空，下边慢慢淡回纸色
+    const sc = document.createElement('canvas'); sc.width = W; sc.height = 1110;
+    paintSky(sc.getContext('2d'), W, 1110, sky, 7);
+    const fade = sc.getContext('2d');
+    fade.globalCompositeOperation = 'destination-out';
+    const fg = fade.createLinearGradient(0, 960, 0, 1110);
+    fg.addColorStop(0, 'rgba(0,0,0,0)'); fg.addColorStop(1, 'rgba(0,0,0,1)');
+    fade.fillStyle = fg; fade.fillRect(0, 960, W, 150);
+    g.drawImage(sc, 0, 0);
+    g.drawImage(shot, 0, 30);
+    const gc = document.createElement('canvas'); gc.width = W; gc.height = 1110;
+    paintGlare(gc.getContext('2d'), W, 1110, sky);
+    g.drawImage(gc, 0, 0);
+  } else {
+    g.drawImage(shot, 0, 30);
+  }
   const s = SEASONS[state.season];
   // 底部的标签
   const y0 = 1110;
@@ -369,9 +388,26 @@ window.addEventListener('keydown', (e) => {
 });
 
 // ---------- 循环 ----------
+let skyTimer = 0, skySize = innerWidth + 'x' + innerHeight;
 function onResize() {
   grove.resize();
   measureDock();
+  clearTimeout(skyTimer);
+  skyTimer = setTimeout(() => {
+    const sz = innerWidth + 'x' + innerHeight;
+    if (sz !== skySize) { skySize = sz; skyLayer.paint(); }
+  }, 300);
+}
+// 天空跟着“码→树”一起淡入
+const skyLayer = new SkyLayer($('sky'), $('glare'));
+function syncSky() {
+  const m = grove.m || 0;
+  const o = m * m * (3 - 2 * m);
+  skyLayer.setOpacity(o);
+  const sky = SEASONS[state.season].sky;
+  document.body.classList.toggle('sky', o > 0.5);
+  document.body.classList.toggle('night', o > 0.5 && sky && sky.ink === 'light');
+  document.body.classList.toggle('night-hint', o > 0.5 && sky && (sky.hintInk || sky.ink) === 'light');
 }
 window.addEventListener('resize', onResize);
 if (window.visualViewport) window.visualViewport.addEventListener('resize', onResize);
@@ -381,14 +417,14 @@ let paused = false;
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  if (!paused) { grove.update(dt); grove.render(); }
+  if (!paused) { grove.update(dt); grove.render(); syncSky(); }
   requestAnimationFrame(frame);
 }
 
 // 测试用：直接快进
 window.__debug = {
   pause(v = true) { paused = v; },
-  advance(sec, step = 1 / 30) { for (let t = 0; t < sec; t += step) grove.update(step); grove.render(); },
+  advance(sec, step = 1 / 30) { for (let t = 0; t < sec; t += step) grove.update(step); grove.render(); syncSky(); },
   setMode, setSeason, applyText: (t) => { input.value = t; return applyText(t); },
   codeDataURL: (size = 900) => codeCanvas(size).toDataURL('image/png'),
   posterDataURL: () => makePoster().toDataURL('image/png'),
@@ -397,6 +433,7 @@ window.__debug = {
 
 paintSeasonUI();
 measureDock();
+skyLayer.set(SEASONS[state.season]);
 grove.build(matrix, SEASONS[state.season], seed());
 grove.pop = 0;
 setMode(state.mode);

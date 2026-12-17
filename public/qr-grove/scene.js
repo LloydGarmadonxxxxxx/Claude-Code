@@ -1,6 +1,6 @@
 // 3D 场景：像素方块组成的二维码，切换后长成一棵立体像素树
-import * as THREE from './vendor/three.module.min.js?v=1797528096';
-import { rng } from './qr.js?v=1797528096';
+import * as THREE from './vendor/three.module.min.js?v=1797531776';
+import { rng } from './qr.js?v=1797531776';
 
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const smooth = (x) => { x = clamp01(x); return x * x * (3 - 2 * x); };
@@ -61,6 +61,10 @@ export class Grove {
     this.sun.shadow.bias = -0.0004;
     this.sun.shadow.normalBias = 0.03;
     this.scene.add(this.sun, this.sun.target);
+    // 树模式：天光偏蓝、地面反光偏暖，影子会带一点蓝调
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0xffffff, 0);
+    this.scene.add(this.hemi);
+    this.white = new THREE.Color('#ffffff');
 
     this.lambert = new THREE.MeshLambertMaterial({ color: 0xffffff });
     this.basic = new THREE.MeshBasicMaterial({ color: 0xffffff });
@@ -121,9 +125,17 @@ export class Grove {
     slabLow.position.y = -0.6 - 0.55;
     root.add(slabTop, slabLow);
     this.slabTopMat = slabTop.material;
+    this.slabLowMat = slabLow.material;
     this.slabTopMat[2].color.set(season.tileFlat);
-    this.slabIsoTop = new THREE.Color(season.slab[0]);
+    this.slabIsoTop = new THREE.Color(season.groundIso || season.slab[0]);
     this.slabFlatTop = new THREE.Color(season.tileFlat);
+    this.sideFlat = new THREE.Color(season.slab[0]);
+    this.sideIso = new THREE.Color(season.soil ? season.soil[0] : season.slab[0]);
+    this.lowFlat = new THREE.Color(season.slab[2]);
+    this.lowIso = new THREE.Color(season.soil ? season.soil[1] : season.slab[2]);
+    this.hemi.color.set(season.hemi ? season.hemi[0] : '#ffffff');
+    this.hemi.groundColor.set(season.hemi ? season.hemi[1] : '#ffffff');
+    this.sunIso = new THREE.Color(season.sunColor || '#fff6ea');
 
     // 底座下的柔和投影
     const shadowTex = radialTexture();
@@ -204,6 +216,18 @@ export class Grove {
     this.treeMesh = mk(solid, this.lambert, true);
     this.glowMesh = mk(glow, this.basic, false);
 
+    // ---- 光点：树上的高光、灯的光晕、空中漂浮的微光 ----
+    const sp = [];
+    for (const g of tree.sparks) sp.push({ ...g, drift: 0 });
+    const mc = season.motes || ['#ffffff'];
+    const nm = season.tree === 'pine' ? 90 : 70;
+    for (let i = 0; i < nm; i++) {
+      const a = rand() * Math.PI * 2, rr = Math.sqrt(rand()) * this.treeR * 1.5;
+      sp.push({ x: Math.cos(a) * rr, y: rand() * this.treeH * 0.3, z: Math.sin(a) * rr, size: tree.v * (1.6 + rand() * 2.4), color: mc[(rand() * mc.length) | 0], drift: 1 });
+    }
+    this.sparks = makeSparkles(sp, this.treeH * 1.05);
+    root.add(this.sparks);
+
     // ---- 地上的落叶/花瓣/雪 ----
     const decor = [];
     const dcount = season.tree === 'pine' ? 70 : 110;
@@ -232,7 +256,7 @@ export class Grove {
       });
     }
     this.parts = parts;
-    this.partMesh = new THREE.InstancedMesh(centerBox, this.basic, Math.max(1, parts.length));
+    this.partMesh = new THREE.InstancedMesh(centerBox, this.lambert, Math.max(1, parts.length));
     this.partMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     parts.forEach((p, i) => this.partMesh.setColorAt(i, p.color));
     root.add(this.partMesh);
@@ -301,14 +325,26 @@ export class Grove {
       this.updateTree();
       this.updateDecor();
       this.updateParticles(dt);
-      this.slabTopMat[2].color.copy(this.slabFlatTop).lerp(this.slabIsoTop, smooth(this.m));
-      this.contact.material.opacity = smooth(this.m) * 0.5;
+      this.applyLook(smooth(this.m));
+      const u = this.sparks.material.uniforms;
+      u.uTime.value = this.time;
+      u.uOpacity.value = smooth((this.g - 0.62) / 0.38);
+      this.sparks.visible = u.uOpacity.value > 0.003;
     }
     this.updateCamera();
 
     const settled = (this.mode === 'tree' && this.g >= 1) || (this.mode === 'flat' && this.m <= 0);
     if (settled && !this.wasSettled && this.onModeSettled) this.onModeSettled(this.mode);
     this.wasSettled = settled;
+  }
+
+  // 码模式 → 树模式的颜色过渡（码模式保持原样，保证能扫）
+  applyLook(m) {
+    this.slabTopMat[2].color.copy(this.slabFlatTop).lerp(this.slabIsoTop, m);
+    for (const i of [0, 1, 4, 5]) this.slabTopMat[i].color.copy(this.sideFlat).lerp(this.sideIso, m);
+    this.slabTopMat[3].color.copy(this.lowFlat).lerp(this.lowIso, m);
+    this.slabLowMat.color.copy(this.lowFlat).lerp(this.lowIso, m);
+    this.contact.material.opacity = m * 0.5;
   }
 
   updateModules(force) {
@@ -465,11 +501,16 @@ export class Grove {
     this.pxPerUnit = height / (2 * Hh);
 
     // 光：码模式从正上方打光，树模式从侧上方
-    const ld = new THREE.Vector3(lerp(0.0, -0.55, m), 1, lerp(0.002, 0.55, m)).normalize();
+    const s = this.season || {};
+    const L = s.light || [-0.55, 1, 0.55];
+    const ld = new THREE.Vector3(lerp(0.0, L[0], m), lerp(1, L[1], m), lerp(0.002, L[2], m)).normalize();
     this.sun.position.copy(ld).multiplyScalar(W * 2.5);
     this.sun.target.position.set(0, 0, 0);
-    this.sun.intensity = lerp(1.25, 1.65, m);
-    this.ambient.intensity = lerp(1.95, 1.85, m);
+    this.sun.intensity = lerp(1.25, s.sunI ?? 1.65, m);
+    this.sun.color.copy(this.white).lerp(this.sunIso || this.white, m);
+    this.ambient.intensity = lerp(1.95, s.ambI ?? 1.85, m);
+    this.hemi.intensity = m * (s.hemi ? s.hemi[2] : 0);
+    if (this.sparks) this.sparks.material.uniforms.uPx.value = this.pxPerUnit * this.renderer.getPixelRatio();
   }
 
   resize() {
@@ -492,11 +533,13 @@ export class Grove {
     if (mode === 'tree') { this.m = 1; this.g = 1; } else { this.m = 0; this.g = 0; }
     this.dirtyModules = true; this.dirtyTree = true;
     this.updateModules(); this.updateTree(); this.updateDecor();
-    this.slabTopMat[2].color.copy(mode === 'tree' ? this.slabIsoTop : this.slabFlatTop);
-    this.contact.material.opacity = mode === 'tree' ? 0.5 : 0;
+    this.applyLook(mode === 'tree' ? 1 : 0);
+    this.sparks.material.uniforms.uOpacity.value = mode === 'tree' ? 1 : 0;
+    this.sparks.visible = mode === 'tree';
     this.renderer.setPixelRatio(1);
     this.renderer.setSize(w, h, false);
     this.updateCamera({ width: w, height: h, dock: 0 });
+    this.sparks.material.uniforms.uPx.value = this.pxPerUnit;
     this.renderer.render(this.scene, this.camera);
     const out = document.createElement('canvas');
     out.width = w; out.height = h;
@@ -535,6 +578,67 @@ function radialTexture() {
   return t;
 }
 
+// 发光的小点：用一个着色器画，动画全在显卡里算
+function makeSparkles(list, rise) {
+  const n = Math.max(1, list.length);
+  const pos = new Float32Array(n * 3), col = new Float32Array(n * 3), size = new Float32Array(n), ph = new Float32Array(n), drift = new Float32Array(n);
+  const c = new THREE.Color();
+  list.forEach((p, i) => {
+    pos[i * 3] = p.x; pos[i * 3 + 1] = p.y; pos[i * 3 + 2] = p.z;
+    c.set(p.color); col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+    size[i] = p.size; ph[i] = Math.random(); drift[i] = p.drift;
+  });
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('aColor', new THREE.BufferAttribute(col, 3));
+  geo.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
+  geo.setAttribute('aPhase', new THREE.BufferAttribute(ph, 1));
+  geo.setAttribute('aDrift', new THREE.BufferAttribute(drift, 1));
+  geo.setDrawRange(0, list.length);
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 }, uPx: { value: 20 }, uOpacity: { value: 0 }, uRise: { value: rise } },
+    vertexShader: `
+      attribute vec3 aColor; attribute float aSize; attribute float aPhase; attribute float aDrift;
+      uniform float uTime; uniform float uPx; uniform float uRise;
+      varying vec3 vColor; varying float vA;
+      void main() {
+        vec3 p = position;
+        float fade = 1.0;
+        if (aDrift > 0.5) {
+          float sp = 0.035 + fract(aPhase * 7.31) * 0.05;
+          float f = fract(uTime * sp + aPhase);
+          p.y += f * uRise;
+          p.x += sin(uTime * 0.45 + aPhase * 6.28) * 0.9;
+          p.z += cos(uTime * 0.38 + aPhase * 9.1) * 0.9;
+          fade = sin(f * 3.14159);
+        }
+        float tw = 0.55 + 0.45 * sin(uTime * (1.3 + aPhase * 2.2) + aPhase * 40.0);
+        vColor = aColor;
+        vA = fade * tw;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * mv;
+        gl_PointSize = aSize * uPx * (0.7 + 0.3 * tw);
+      }`,
+    fragmentShader: `
+      uniform float uOpacity;
+      varying vec3 vColor; varying float vA;
+      void main() {
+        float d = length(gl_PointCoord - 0.5) * 2.0;
+        if (d > 1.0) discard;
+        float a = exp(-d * d * 5.0) * 0.75 + exp(-d * d * 60.0) * 0.9;
+        a *= vA * uOpacity;
+        gl_FragColor = vec4(mix(vColor, vec3(1.0), exp(-d * d * 60.0) * 0.6) * a, a * 0.15);
+      }`,
+    transparent: true, depthWrite: false,
+    blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor,
+    blendSrcAlpha: THREE.OneFactor, blendDstAlpha: THREE.OneFactor,
+  });
+  const pts = new THREE.Points(geo, mat);
+  pts.frustumCulled = false;
+  pts.visible = false;
+  return pts;
+}
+
 // ---------- 用体素生成一棵树 ----------
 function buildTree(season, S, seed) {
   const rand = rng(seed * 31 + 7);
@@ -565,6 +669,7 @@ function buildTree(season, S, seed) {
   };
 
   const blobs = [];
+  let crownY = 0;
   if (type === 'pine') {
     const H = S * 1.0, base = S * 0.12, Rb = S * 0.36;
     top = base + H;
@@ -591,6 +696,7 @@ function buildTree(season, S, seed) {
     const R = S * (blossom ? 0.42 : 0.38);
     radius = R;
     const cy = S * (blossom ? 0.62 : 0.66);
+    crownY = cy + R * 0.1;
     // 树干，底部略粗，到上面分成几根主枝
     branch(new THREE.Vector3(0, -0.2, 0), new THREE.Vector3(0, trunkTop, 0), S * 0.06, S * 0.045);
     branch(new THREE.Vector3(0, -0.2, 0), new THREE.Vector3(0, S * 0.05, 0), S * 0.09, S * 0.06);
@@ -645,6 +751,12 @@ function buildTree(season, S, seed) {
   const spanJ = Math.max(1, maxJ - minJ);
   const leafNoise = makeNoise(seed + 55);
   const cTop = new THREE.Color();
+  const sparks = [];
+  const Ld = new THREE.Vector3(...(season.light || [-0.55, 1, 0.55])).normalize();
+  const hiC = new THREE.Color(season.leafHi || '#ffffff');
+  const shC = new THREE.Color(season.leafShade || '#334466');
+  const crownC = new THREE.Vector3(0, type === 'pine' ? top * 0.45 : crownY, 0);
+  const nrm = new THREE.Vector3();
   for (const s of solid.values()) {
     const { i, j, k } = s;
     const exposed = !has(i + 1, j, k) || !has(i - 1, j, k) || !has(i, j + 1, k) || !has(i, j - 1, k) || !has(i, j, k + 1) || !has(i, j, k - 1);
@@ -663,9 +775,25 @@ function buildTree(season, S, seed) {
       // 越靠下、越靠里越暗一点
       const dark = lerp(season.leafDark, 1.06, hf);
       color.multiplyScalar(dark);
+      // 光影：朝光的一面亮而暖，背光的一面偏蓝紫
+      nrm.set(x - crownC.x, (y - crownC.y) * 0.9, z - crownC.z);
+      if (type === 'pine') nrm.y = nrm.y * 0.5 + Math.hypot(x, z) * 0.6;
+      nrm.normalize();
+      const lit = nrm.dot(Ld);
+      const hi = smooth((lit + 0.15) / 1.0);
+      color.lerp(shC, (1 - hi) * (1 - hf * 0.4) * 0.62);
+      color.lerp(hiC, hi * hi * 0.5);
+      const sunny = lit > 0.45 && !has(i, j + 1, k);
+      if (type !== 'pine' && sunny && rand() < 0.03) {
+        sparks.push({ x: x + nrm.x * v * 0.6, y: y + v * 0.9, z: z + nrm.z * v * 0.6, size: v * (2.4 + rand() * 2), color: season.leafHi, drift: 0 });
+      }
       if (type === 'pine') {
         if (!has(i, j + 1, k) && rand() > 0.5) color = new THREE.Color(season.snow[(rand() * season.snow.length) | 0]);
-        else if (rand() < 0.085) { color = new THREE.Color(season.lights[(rand() * season.lights.length) | 0]); glow = true; scale = 0.85; }
+        else if (rand() < 0.085) {
+          color = new THREE.Color(season.lights[(rand() * season.lights.length) | 0]); glow = true; scale = 0.85;
+          const out = new THREE.Vector3(x, 0, z).normalize().multiplyScalar(v * 0.7);
+          sparks.push({ x: x + out.x, y: y + v * 0.5, z: z + out.z, size: v * (4 + rand() * 2.5), color: '#' + color.getHexString(), drift: 0 });
+        }
       } else if (type === 'blossom' && rand() < 0.05) {
         color = cTop.set('#ffffff').clone();
       }
@@ -680,8 +808,9 @@ function buildTree(season, S, seed) {
     const sy = top + v * 0.6;
     const pts = [[0, 0, 0], [0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 2, 0]];
     for (const [a, b, c] of pts) voxels.push({ x: a * v, y: sy + b * v, z: c * v, color: new THREE.Color('#ffd84a'), glow: true, scale: 1, t0: 0.86 });
+    sparks.push({ x: 0, y: sy + v * 0.5, z: 0, size: v * 14, color: '#ffe48a', drift: 0 });
     top = sy + 2.5 * v;
   }
-  return { voxels, top, radius, v };
+  return { voxels, top, radius, v, sparks };
 }
 export { buildTree };

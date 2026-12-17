@@ -25,6 +25,15 @@ body {
   touch-action: manipulation;
 }
 
+#sky, #glare, .sky-fade {
+  position: fixed; inset: 0;
+  width: 100vw; height: 100vh; height: 100dvh;
+  pointer-events: none;
+  opacity: 0; visibility: hidden;
+}
+.sky-fade { visibility: visible; transition: opacity 1.2s ease; }
+
+
 #stage {
   position: fixed; inset: 0;
   width: 100vw; height: 100vh; height: 100dvh;
@@ -209,3 +218,9 @@ body {
   .brand h1 { font-size: 26px; }
   .switch { right: 28px; top: 24px; }
 }
+
+/* 夜空/晚霞下，标题和提示换成浅色 */
+.brand h1, .brand p, #hint { transition: color .6s; }
+body.night .brand h1 { color: #f6f1ff; text-shadow: 0 1px 12px rgba(10,20,60,.5); }
+body.night .brand p, body.night-hint #hint { color: rgba(240,236,255,.78); }
+body.sky .switch { box-shadow: 0 8px 26px -12px rgba(20,30,80,.45); }
