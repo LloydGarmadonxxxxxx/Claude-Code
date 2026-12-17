@@ -1,6 +1,6 @@
 // 3D 场景：像素方块组成的二维码，切换后长成一棵立体像素树
-import * as THREE from './vendor/three.module.min.js?v=1797533122';
-import { rng } from './qr.js?v=1797533122';
+import * as THREE from './vendor/three.module.min.js?v=1797539039';
+import { rng } from './qr.js?v=1797539039';
 
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const smooth = (x) => { x = clamp01(x); return x * x * (3 - 2 * x); };
@@ -147,6 +147,29 @@ export class Grove {
     contact.position.y = -1.72;
     root.add(contact);
     this.contact = contact;
+
+    // ---- 浮空的一块地：底座下面的泥土和岩石，往下收成尖（只在树模式出现） ----
+    const isl = buildIsland(season, W, seed);
+    this.islandD = isl.depth; this.islandWall = isl.wallH;
+    const mkIsl = (list, shadow) => {
+      const mesh = new THREE.InstancedMesh(centerBox, this.lambert, Math.max(1, list.length));
+      mesh.count = list.length;
+      mesh.receiveShadow = shadow;
+      list.forEach((b, i) => {
+        tmpP.set(b.x, b.y, b.z); tmpQ.identity(); tmpS.set(b.sx, b.sy, b.sz);
+        tmpM.compose(tmpP, tmpQ, tmpS);
+        mesh.setMatrixAt(i, tmpM);
+        mesh.setColorAt(i, b.c);
+      });
+      return mesh;
+    };
+    const islandG = new THREE.Group();
+    islandG.position.y = 0;
+    islandG.add(mkIsl(isl.body, true));
+    const rimG = new THREE.Group();
+    rimG.add(mkIsl(isl.rim, false));
+    root.add(islandG, rimG);
+    this.islandG = islandG; this.rimG = rimG;
 
     // 树的尺寸先算出来，地面的草按离树远近变化
     const S = n;
@@ -344,7 +367,12 @@ export class Grove {
     for (const i of [0, 1, 4, 5]) this.slabTopMat[i].color.copy(this.sideFlat).lerp(this.sideIso, m);
     this.slabTopMat[3].color.copy(this.lowFlat).lerp(this.lowIso, m);
     this.slabLowMat.color.copy(this.lowFlat).lerp(this.lowIso, m);
-    this.contact.material.opacity = m * 0.5;
+    this.contact.material.opacity = 0;
+    const s = Math.max(0.001, m);
+    this.islandG.scale.set(lerp(0.92, 1, m), s, lerp(0.92, 1, m));
+    this.islandG.visible = m > 0.01;
+    this.rimG.scale.set(1, s, 1);
+    this.rimG.visible = m > 0.01;
   }
 
   updateModules(force) {
@@ -478,7 +506,16 @@ export class Grove {
     const inv = cam.matrixWorldInverse;
     let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
     const v = new THREE.Vector3();
-    for (const x of [-hw, hw]) for (const z of [-hw, hw]) for (const y of [bot, top]) {
+    const pts = [];
+    for (const x of [-hw, hw]) for (const z of [-hw, hw]) for (const y of [bot, top]) pts.push([x, y, z]);
+    // 浮空那块地：中间一圈和最下面的尖
+    const D = (this.islandD || 0) * m;
+    if (D > 0) {
+      const wh = (this.islandWall || 0) * m;
+      for (const x of [-1, 1]) for (const z of [-1, 1]) pts.push([x * hw, -wh, z * hw]);
+      pts.push([0, -D - 1.5, 0]);
+    }
+    for (const [x, y, z] of pts) {
       v.set(x, y, z).applyMatrix4(inv);
       minX = Math.min(minX, v.x); maxX = Math.max(maxX, v.x);
       minY = Math.min(minY, v.y); maxY = Math.max(maxY, v.y);
@@ -563,6 +600,205 @@ export class Grove {
   }
 }
 
+// 底座下面那块浮空的地（照 Lloyd 给的参考图）：
+// 上面一层草往侧面垂下来，下面是一块块暖棕色的土，夹着灰石块，
+// 先直直往下一段，再一阶一阶收成尖，底下垂着细根。
+// y=0 是底座顶面，往下是负的。外圈一层稍微往外凸一点，盖住底座的侧面。
+const ISLAND_PAL = {
+  spring: { dirt: ['#c4844f', '#b5763f', '#a8693b', '#ba7b48', '#99603a'], stone: ['#a9a6b1', '#9a97a4', '#b6b3bd', '#8d8a99'], root: ['#b08a5a', '#a07c4c', '#c09a68'] },
+  summer: { dirt: ['#b8773f', '#a96a36', '#9c5f33', '#ad6f3b', '#8d5530'], stone: ['#a3a2a6', '#95949a', '#afaeb2', '#88878f'], root: ['#a07c4c', '#8f6d40', '#b08a5a'] },
+  autumn: { dirt: ['#b0623a', '#9f5533', '#904a2d', '#a85c37', '#7f4128'], stone: ['#ab9d92', '#9c8f84', '#b6a99d', '#8e8177'], root: ['#9a6e44', '#87603a', '#a87b4e'] },
+  winter: { dirt: ['#8d6a58', '#7f5e4e', '#735446', '#86655a', '#6a4d42'], stone: ['#a3aebb', '#949fad', '#b0bac6', '#8792a1'], root: ['#8a6c56', '#7a5e4a', '#97796a'] },
+};
+function buildIsland(season, W, seed) {
+  const rand = rng(seed ^ 0x51ab1e77);
+  const noise = makeNoise(seed ^ 0x2c1b);
+  const hw = W / 2;
+  const key = season.key;
+  const winter = key === 'winter';
+  const pal = ISLAND_PAL[key] || ISLAND_PAL.spring;
+  const col = (a) => a[(rand() * a.length) | 0];
+  const C = (hex) => new THREE.Color(hex);
+  const jit = (c, k = 0.1) => c.clone().multiplyScalar(1 + (rand() - 0.5) * k);
+  const wallH = Math.round(W * 0.2);
+  const slope = 1.25;
+  const tx = (rand() - 0.5) * W * 0.1, tz = (rand() - 0.5) * W * 0.1;
+  const body = [], rim = [];
+  const dep = [];
+  let maxD = 0;
+  // 每一列有多深
+  for (let i = 0; i < W; i++) {
+    dep.push([]);
+    for (let k = 0; k < W; k++) {
+      const x = -hw + 0.5 + i, z = -hw + 0.5 + k;
+      const cheb = Math.max(Math.abs(x - tx * 0.3), Math.abs(z - tz * 0.3)) / hw;
+      const eu = Math.hypot(x - tx * 0.5, z - tz * 0.5) / (hw * 1.2);
+      const r = Math.min(1, lerp(cheb, eu, 0.35));
+      const inset = (1 - r) * hw;
+      let d = wallH + inset * slope;
+      d += noise(x * 0.35, 7.7, z * 0.35) * 2.2 + (rand() - 0.5) * 1.2;
+      if (inset < 1.2) d -= rand() * 2; // 外墙底边参差一点
+      const re = Math.hypot(x - tx, z - tz) / hw;
+      d += 5 * Math.pow(Math.max(0, 1 - re / 0.3), 1.2); // 最下面的尖
+      d = Math.max(3, Math.round(d));
+      dep[i].push(d);
+      if (d > maxD) maxD = d;
+    }
+  }
+  const D = (i, k) => (i < 0 || k < 0 || i >= W || k >= W ? 0 : dep[i][k]);
+  // 草皮往下垂几格
+  const dirtC = pal.dirt.map(C), stoneC = pal.stone.map(C);
+  const grassC = season.grass.map(C);
+  const leafC = (season.decor || season.grass).map(C);
+  const snowC = (season.snow || ['#ffffff']).map(C);
+  const topCol = () => {
+    if (winter) return jit(snowC[(rand() * snowC.length) | 0], 0.04);
+    if (key === 'autumn' && rand() < 0.35) return jit(leafC[(rand() * leafC.length) | 0], 0.08);
+    return jit(grassC[(rand() * grassC.length) | 0], 0.08);
+  };
+  for (let i = 0; i < W; i++) for (let k = 0; k < W; k++) {
+    const d = dep[i][k];
+    const ring = i === 0 || k === 0 || i === W - 1 || k === W - 1;
+    const x = -hw + 0.5 + i, z = -hw + 0.5 + k;
+    // 外圈往外凸一点，盖住底座侧面
+    const ox = i === 0 ? -0.04 : i === W - 1 ? 0.04 : 0;
+    const oz = k === 0 ? -0.04 : k === W - 1 ? 0.04 : 0;
+    const drip = ring ? 1 + (rand() < 0.55 ? 1 : 0) + (rand() < 0.22 ? 1 : 0) : 0;
+    for (let t = ring ? 0 : 2; t < d; t++) {
+      // 只放看得见的那几块
+      const vis = ring || t === d - 1 || D(i - 1, k) <= t || D(i + 1, k) <= t || D(i, k - 1) <= t || D(i, k + 1) <= t;
+      if (!vis) continue;
+      const f = t / maxD;
+      let c;
+      if (t < drip) {
+        c = topCol();
+      } else {
+        const n3 = noise(x * 0.28, t * 0.32, z * 0.28);
+        const isStone = n3 + f * 1.15 - 0.55 > 0.12 || (t === d - 1 && f > 0.55 && rand() < 0.5);
+        c = jit(isStone ? stoneC[(rand() * stoneC.length) | 0] : dirtC[(rand() * dirtC.length) | 0], 0.12);
+        if (winter && t < drip + 2 && rand() < 0.5) c.lerp(C('#e3ecf4'), 0.35); // 霜
+        c.multiplyScalar(1 - f * 0.22);
+      }
+      const top = t === 0 ? 0.03 : 0;
+      body.push({ x: x + ox, y: -t - 0.5 + top / 2, z: z + oz, sx: 1, sy: 1 + top, sz: 1, c });
+      // 冬天：草皮下沿挂冰凌
+      if (winter && ring && t === drip - 1 && rand() < 0.45) {
+        const L = 0.5 + rand() * 1.4;
+        rim.push({ x: x + ox * 14, y: -t - 1 - L / 2, z: z + oz * 14, sx: 0.16, sy: L, sz: 0.16, c: C(rand() < 0.5 ? '#e4f3fc' : '#cbe7f7') });
+      }
+    }
+  }
+  // 从外墙上找一个点：沿某个方向往外走到这一层没土为止
+  const sidePoint = (yMin, yMax) => {
+    for (let tries = 0; tries < 40; tries++) {
+      const a = rand() * Math.PI * 2, dx = Math.cos(a), dz = Math.sin(a);
+      const t = yMin + rand() * (yMax - yMin);
+      let p = 0;
+      const depAt = (px, pz) => D(Math.floor(px + hw), Math.floor(pz + hw));
+      while (p < hw * 1.5 && depAt(dx * p, dz * p) > t) p += 0.25;
+      if (p < 1 || p >= hw * 1.5) continue;
+      return { x: dx * p, y: -t, z: dz * p, dx, dz };
+    }
+    return null;
+  };
+  // 凸出来的大石块：2×2 的一小堆方块
+  const nStones = 8 + ((rand() * 5) | 0);
+  for (let s = 0; s < nStones; s++) {
+    const sp = sidePoint(wallH * 0.5, maxD * 0.8);
+    if (!sp) continue;
+    const base = stoneC[(rand() * stoneC.length) | 0].clone().multiplyScalar(1.06);
+    const n = rand() < 0.5 ? 2 : 1;
+    for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) for (let h = 0; h < n; h++) {
+      if (n === 2 && rand() < 0.18) continue;
+      const cx = sp.x + sp.dx * 0.35 + (a - (n - 1) / 2) * 0.9 * Math.abs(sp.dz) ;
+      const cz = sp.z + sp.dz * 0.35 + (a - (n - 1) / 2) * 0.9 * Math.abs(sp.dx);
+      body.push({ x: cx + sp.dx * b * 0.6, y: sp.y - h * 0.9, z: cz + sp.dz * b * 0.6, sx: 0.92, sy: 0.92, sz: 0.92, c: jit(base, 0.1) });
+    }
+    if (winter) body.push({ x: sp.x + sp.dx * 0.6, y: sp.y + 0.5, z: sp.z + sp.dz * 0.6, sx: 1.3, sy: 0.16, sz: 1.3, c: C('#f4f8fc') });
+  }
+  // 垂下来的细根，大多贴着外墙往下挂
+  const rootC = pal.root.map(C);
+  const nRoots = 13 + ((rand() * 6) | 0);
+  for (let s = 0; s < nRoots; s++) {
+    const sp = sidePoint(1.2, wallH * 0.9);
+    if (!sp) continue;
+    let { x, y, z } = sp;
+    x += sp.dx * 0.12; z += sp.dz * 0.12;
+    const len = 9 + ((rand() * 14) | 0);
+    const c0 = rootC[(rand() * rootC.length) | 0];
+    const w = 0.13 + rand() * 0.07;
+    for (let q = 0; q < len; q++) {
+      body.push({ x, y, z, sx: w, sy: 0.36, sz: w, c: jit(c0, 0.12) });
+      y -= 0.32;
+      x += sp.dx * (q < 2 ? 0.06 : 0.015) + (rand() - 0.5) * 0.08;
+      z += sp.dz * (q < 2 ? 0.06 : 0.015) + (rand() - 0.5) * 0.08;
+      if (!winter && q > 3 && rand() < 0.08) body.push({ x: x + sp.dx * 0.12, y, z: z + sp.dz * 0.12, sx: 0.22, sy: 0.16, sz: 0.22, c: jit(grassC[0], 0.1) });
+    }
+  }
+  // 尖下面挂几根
+  for (let s = 0; s < 4; s++) {
+    let x = tx * 0.5 + (rand() - 0.5) * 3, z = tz * 0.5 + (rand() - 0.5) * 3;
+    let y = -D(Math.floor(x + hw), Math.floor(z + hw)) + 0.2;
+    const len = 4 + ((rand() * 6) | 0);
+    const c0 = rootC[(rand() * rootC.length) | 0];
+    for (let q = 0; q < len; q++) {
+      body.push({ x, y, z, sx: 0.15, sy: 0.36, sz: 0.15, c: jit(c0, 0.1) });
+      y -= 0.32; x += (rand() - 0.5) * 0.1; z += (rand() - 0.5) * 0.1;
+    }
+  }
+
+  // ---- 草地边上：草丛、小花（春夏）、落叶和小蘑菇（秋）、雪堆（冬） ----
+  const half = hw - 2; // 码的范围
+  const edgeSpot = () => {
+    const side = (rand() * 4) | 0;
+    const u = (rand() * 2 - 1) * (hw - 0.3);
+    const v = hw - 0.25 - rand() * 1.5;
+    const p = side === 0 ? [u, -v] : side === 1 ? [u, v] : side === 2 ? [-v, u] : [v, u];
+    if (Math.max(Math.abs(p[0]), Math.abs(p[1])) < half + 0.25) return null;
+    return p;
+  };
+  const tuft = (px, pz) => {
+    const nb = 3 + ((rand() * 3) | 0);
+    for (let b = 0; b < nb; b++) {
+      const h = 0.25 + rand() * 0.45;
+      rim.push({ x: px + (rand() - 0.5) * 0.4, y: h / 2, z: pz + (rand() - 0.5) * 0.4, sx: 0.1, sy: h, sz: 0.1, c: topCol() });
+    }
+  };
+  const flowerHeads = key === 'summer' ? ['#ffffff', '#ffe15a', '#ff9db4', '#c9b6ff'] : ['#ffffff', '#fff3c4', '#ffd84a', '#f6b3c8'];
+  const flower = (px, pz) => {
+    const h = 0.35 + rand() * 0.4;
+    const stem = C('#5c9e34');
+    rim.push({ x: px, y: h / 2, z: pz, sx: 0.07, sy: h, sz: 0.07, c: stem });
+    rim.push({ x: px + 0.08, y: h * 0.45, z: pz, sx: 0.16, sy: 0.06, sz: 0.1, c: jit(grassC[0], 0.1) });
+    const head = C(flowerHeads[(rand() * flowerHeads.length) | 0]);
+    rim.push({ x: px, y: h + 0.08, z: pz, sx: 0.36, sy: 0.12, sz: 0.36, c: head });
+    rim.push({ x: px, y: h + 0.15, z: pz, sx: 0.14, sy: 0.06, sz: 0.14, c: C('#ffd23a') });
+  };
+  const nSpots = winter ? 34 : 46;
+  for (let s = 0; s < nSpots; s++) {
+    const p = edgeSpot();
+    if (!p) continue;
+    const [px, pz] = p;
+    if (winter) {
+      const w = 0.4 + rand() * 0.5, h = 0.12 + rand() * 0.2;
+      rim.push({ x: px, y: h / 2, z: pz, sx: w, sy: h, sz: w * (0.7 + rand() * 0.5), c: jit(snowC[0], 0.03) });
+      continue;
+    }
+    if ((key === 'spring' && rand() < 0.55) || (key === 'summer' && rand() < 0.3)) {
+      const nf = 2 + ((rand() * 3) | 0);
+      for (let f = 0; f < nf; f++) flower(px + (rand() - 0.5) * 0.9, pz + (rand() - 0.5) * 0.9);
+      tuft(px, pz);
+    } else if (key === 'autumn' && rand() < 0.25) {
+      // 小蘑菇
+      rim.push({ x: px, y: 0.12, z: pz, sx: 0.1, sy: 0.24, sz: 0.1, c: C('#efe3cf') });
+      rim.push({ x: px, y: 0.27, z: pz, sx: 0.3, sy: 0.1, sz: 0.3, c: C(rand() < 0.5 ? '#c8452e' : '#a0602e') });
+    } else {
+      tuft(px, pz);
+    }
+  }
+  return { body, rim, depth: maxD, wallH };
+}
+
 function radialTexture() {
   const cv = document.createElement('canvas');
   cv.width = cv.height = 128;
@@ -643,7 +879,7 @@ function makeSparkles(list, rise) {
 function buildTree(season, S, seed) {
   const rand = rng(seed * 31 + 7);
   const noise = makeNoise(seed + 101);
-  const v = Math.max(0.32, S / 58);
+  const v = Math.max(0.4, S / 46);
   const voxels = [];
   const key = (i, j, k) => ((i + 512) * 1024 + (j + 512)) * 1024 + (k + 512);
   const solid = new Map();
@@ -668,80 +904,194 @@ function buildTree(season, S, seed) {
     }
   };
 
-  const blobs = [];
+  const clumpOf = new Map();
   let crownY = 0;
   if (type === 'pine') {
-    const H = S * 1.0, base = S * 0.12, Rb = S * 0.36;
+    const H = S * 1.0, base = S * 0.1, Rb = S * 0.42;
     top = base + H;
     radius = Rb;
     branch(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, base + H * 0.4, 0), S * 0.05, S * 0.03);
-    const tiers = 5;
+    const tiers = 6;
     const j0 = Math.floor(base / v), j1 = Math.ceil((base + H) / v);
     for (let j = j0; j <= j1; j++) {
       const y = j * v;
       const t = (y - base) / H;
       const tierF = (t * tiers) % 1;
-      const rr = Rb * (1 - t * 0.92) * (0.3 + 0.7 * (1 - tierF)) + v * 0.6;
-      const ri = Math.ceil(rr / v) + 1;
+      const rr = Rb * (1 - t * 0.9) * (0.28 + 0.72 * Math.pow(1 - tierF, 0.7)) + v * 0.6;
+      const ri = Math.ceil(rr * 1.2 / v) + 1;
+      const tierId = Math.floor(t * tiers);
       for (let i = -ri; i <= ri; i++) for (let k = -ri; k <= ri; k++) {
         const x = i * v, z = k * v;
         const d = Math.hypot(x, z);
-        const nz = noise(x * 0.35, y * 0.35, z * 0.35) * v * 1.4;
-        if (d <= rr + nz) put(i, j, k, 'leaf');
+        const ang = Math.atan2(z, x);
+        // 每层的边缘是一圈下垂的枝梢，一瓣一瓣的
+        const scallop = 1 + 0.08 * Math.sin(ang * 7 + tierId * 1.7) + 0.07 * noise(Math.cos(ang) * 2, tierId * 3.1, Math.sin(ang) * 2);
+        const nz = noise(x * 0.35, y * 0.35, z * 0.35) * v * 1.2;
+        if (d <= rr * scallop + nz) put(i, j, k, 'leaf');
       }
     }
   } else {
-    const blossom = type === 'blossom';
-    const trunkTop = S * (blossom ? 0.3 : 0.32);
-    const R = S * (blossom ? 0.42 : 0.38);
-    radius = R;
-    const cy = S * (blossom ? 0.62 : 0.66);
-    crownY = cy + R * 0.1;
-    // 树干，底部略粗，到上面分成几根主枝
-    branch(new THREE.Vector3(0, -0.2, 0), new THREE.Vector3(0, trunkTop, 0), S * 0.06, S * 0.045);
-    branch(new THREE.Vector3(0, -0.2, 0), new THREE.Vector3(0, S * 0.05, 0), S * 0.09, S * 0.06);
-    const limbs = 3 + ((rand() * 2) | 0);
-    const limbEnds = [];
-    for (let l = 0; l < limbs; l++) {
-      const a = (l / limbs) * Math.PI * 2 + rand() * 0.8;
-      const reach = R * (0.35 + rand() * 0.2);
-      const e = new THREE.Vector3(Math.cos(a) * reach, cy - R * (0.05 + rand() * 0.2), Math.sin(a) * reach);
-      branch(new THREE.Vector3(0, trunkTop - S * 0.02, 0), e, S * 0.04, S * 0.022);
-      limbEnds.push(e);
-    }
-    // 树冠：很多团叶子散在一个扁椭球壳上，形状像云
-    blobs.push({ c: new THREE.Vector3(0, cy + R * 0.1, 0), r: R * 0.6, sy: 0.8 });
-    const nb = 9 + ((rand() * 4) | 0);
-    for (let b = 0; b < nb; b++) {
-      const a = (b / nb) * Math.PI * 2 + rand() * 0.6;
-      const lift = rand() * 2 - 1;
-      const out = R * (blossom ? 0.72 : 0.62) * Math.sqrt(1 - lift * lift * 0.5) * (0.8 + rand() * 0.35);
-      const c = new THREE.Vector3(Math.cos(a) * out, cy + lift * R * (blossom ? 0.28 : 0.38), Math.sin(a) * out);
-      blobs.push({ c, r: R * (0.34 + rand() * 0.16), sy: blossom ? 0.72 : 0.85 });
-      // 枝从最近的主枝伸过去
-      let best = limbEnds[0];
-      for (const le of limbEnds) if (le.distanceTo(c) < best.distanceTo(c)) best = le;
-      branch(best, best.clone().lerp(c, 0.7), S * 0.022, S * 0.012);
-    }
-    blobs.push({ c: new THREE.Vector3((rand() - 0.5) * R * 0.3, cy + R * (blossom ? 0.38 : 0.5), (rand() - 0.5) * R * 0.3), r: R * 0.42, sy: 0.85 });
-    let maxY = 0;
-    for (const bl of blobs) maxY = Math.max(maxY, bl.c.y + bl.r * bl.sy);
-    top = maxY + v;
-    const ext = R * 1.35;
-    const imin = Math.floor(-ext / v), imax = Math.ceil(ext / v);
-    const jmin = Math.floor((cy - R * 1.0) / v), jmax = Math.ceil(top / v);
-    for (let i = imin; i <= imax; i++) for (let j = jmin; j <= jmax; j++) for (let k = imin; k <= imax; k++) {
-      const x = i * v, y = j * v, z = k * v;
-      let f = -1;
-      for (const bl of blobs) {
-        const dx = x - bl.c.x, dy = (y - bl.c.y) / bl.sy, dz = z - bl.c.z;
-        const d = Math.sqrt(dx * dx + dy * dy + dz * dz) / bl.r;
-        f = Math.max(f, 1 - d);
+    // 春夏秋：从树干往上分叉长枝，枝头挂一团团扁扁的叶簇，簇和簇之间留缝透光
+    const sk = season.key;
+    const style = sk === 'spring' ? 'cherry' : sk === 'autumn' ? 'maple' : 'tall';
+    const clumps = [];
+    const up = new THREE.Vector3(0, 1, 0);
+    const tmpU = new THREE.Vector3(), tmpW = new THREE.Vector3();
+    // 在 dir 周围转出一个新方向：离开 dir 的角度 a，绕 dir 的角度 phi
+    const turn = (dir, a, phi) => {
+      tmpU.copy(Math.abs(dir.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : up).cross(dir).normalize();
+      tmpW.copy(dir).cross(tmpU).normalize();
+      return dir.clone().multiplyScalar(Math.cos(a))
+        .add(tmpU.clone().multiplyScalar(Math.cos(phi) * Math.sin(a)))
+        .add(tmpW.clone().multiplyScalar(Math.sin(phi) * Math.sin(a))).normalize();
+    };
+    // 一根有点弯的枝：分两段画，后半段受重力往下垂
+    const limb = (p, dir, len, r0, r1, droop) => {
+      const mid = p.clone().addScaledVector(dir, len * 0.5);
+      const d2 = dir.clone(); d2.y -= droop; d2.normalize();
+      const end = mid.clone().addScaledVector(d2, len * 0.5);
+      const rm = (r0 + r1) / 2;
+      branch(p, mid, r0, rm); branch(mid, end, rm, r1);
+      return { end, dir: d2 };
+    };
+    const addClump = (c, r, sy, P) => {
+      if (P.minClumpY !== undefined) c.y = Math.max(c.y, P.minClumpY * S);
+      const h = Math.hypot(c.x, c.z), maxR = (P.maxReach || 9) * S;
+      if (h > maxR) { c.x *= maxR / h; c.z *= maxR / h; }
+      clumps.push({ c, r, sy });
+    };
+    const grow = (p, dir, len, r, depth, P) => {
+      const { end, dir: d2 } = limb(p, dir, len, r, r * P.taper, P.droop[Math.min(depth, P.droop.length - 1)]);
+      if (depth >= P.depth || len < v * 3) {
+        addClump(end.clone().add(new THREE.Vector3(0, P.clumpLift * S, 0)), P.clumpR * S * (0.8 + rand() * 0.45), P.clumpSy, P);
+        return;
       }
-      f += noise(x * 0.22, y * 0.22, z * 0.22) * 0.16 + noise(x * 0.6, y * 0.6, z * 0.6) * 0.07;
-      if (y < cy - R * 0.25) f -= 0.12; // 树冠底部更稀，露出枝干
-      if (f > 0) put(i, j, k, 'leaf');
+      if (depth >= P.midClumpFrom && rand() < 0.6) {
+        const mc = p.clone().lerp(end, 0.65);
+        addClump(mc.add(new THREE.Vector3(0, P.clumpLift * S, 0)), P.clumpR * S * (0.7 + rand() * 0.3), P.clumpSy, P);
+      }
+      const n = P.kids[0] + ((rand() * (P.kids[1] - P.kids[0] + 1)) | 0);
+      const phi0 = rand() * Math.PI * 2;
+      for (let c = 0; c < n; c++) {
+        const phi = phi0 + (c / n) * Math.PI * 2 + (rand() - 0.5) * 0.8;
+        const a = P.spread * (0.7 + rand() * 0.6);
+        let nd = turn(d2, a, phi);
+        nd.y = Math.max(nd.y, P.minY); nd.normalize();
+        grow(end, nd, len * P.lenK * (0.85 + rand() * 0.3), r * P.rK, depth + 1, P);
+      }
+    };
+    const base = new THREE.Vector3(0, -0.2, 0);
+    // 树根处略微张开
+    branch(base, new THREE.Vector3(0, S * 0.05, 0), S * 0.085, S * 0.06);
+    for (let q = 0; q < 4; q++) {
+      const a = q * Math.PI / 2 + rand() * 0.6;
+      branch(new THREE.Vector3(0, S * 0.025, 0), new THREE.Vector3(Math.cos(a) * S * 0.1, -0.1, Math.sin(a) * S * 0.1), S * 0.038, S * 0.016);
     }
+    if (style === 'cherry') {
+      // 樱花：矮干，很早分成几根粗枝向四周舒展，枝头下垂，树冠宽而低
+      const trunkTop = new THREE.Vector3((rand() - 0.5) * S * 0.03, S * 0.27, (rand() - 0.5) * S * 0.03);
+      branch(new THREE.Vector3(0, 0, 0), trunkTop, S * 0.06, S * 0.046);
+      const P = { depth: 3, kids: [2, 2], spread: 0.6, lenK: 0.72, rK: 0.62, taper: 0.75, droop: [0, 0.05, 0.14, 0.24], minY: -0.04,
+        clumpR: 0.125, clumpSy: 0.6, clumpLift: 0.025, midClumpFrom: 4, minClumpY: 0.3, maxReach: 0.46 };
+      const nl = 4 + ((rand() * 2) | 0);
+      const phi0 = rand() * Math.PI * 2;
+      for (let l = 0; l < nl; l++) {
+        const phi = phi0 + (l / nl) * Math.PI * 2 + (rand() - 0.5) * 0.5;
+        const d = turn(up, 0.85 + rand() * 0.25, phi);
+        grow(trunkTop, d, S * (0.2 + rand() * 0.05), S * 0.034, 0, P);
+      }
+      clumps.push({ c: trunkTop.clone().add(new THREE.Vector3(0, S * 0.27, 0)), r: S * 0.15, sy: 0.6 });
+    } else if (style === 'tall') {
+      // 夏：高大的阔叶树，中间一根主干直通到顶，侧枝一层层伸出去，每层叶簇像一层层云
+      const H = S * 0.92;
+      branch(new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, H * 0.55, 0), S * 0.062, S * 0.04);
+      branch(new THREE.Vector3(0, H * 0.55, 0), new THREE.Vector3((rand() - 0.5) * S * 0.04, H, (rand() - 0.5) * S * 0.04), S * 0.034, S * 0.014);
+      const tiers = [0.34, 0.5, 0.64, 0.77, 0.88];
+      let phi = rand() * Math.PI * 2;
+      tiers.forEach((h, ti) => {
+        const y = H * h;
+        const nb = ti < 3 ? 4 : 3;
+        const f = 1 - ti / tiers.length;
+        for (let b = 0; b < nb; b++) {
+          phi += 2.39996; // 黄金角，层与层错开
+          const d = turn(up, lerp(1.05, 0.7, ti / 4) + (rand() - 0.5) * 0.2, phi);
+          const P = { depth: 1, kids: [2, 2], spread: 0.5, lenK: 0.55, rK: 0.6, taper: 0.7, droop: [0.05, 0.12], minY: -0.1,
+            clumpR: lerp(0.11, 0.15, f), clumpSy: 0.62, clumpLift: 0.015, midClumpFrom: 1 };
+          grow(new THREE.Vector3(0, y, 0), d, S * (0.1 + 0.17 * f) * (0.85 + rand() * 0.3), S * lerp(0.016, 0.026, f), 0, P);
+        }
+      });
+      clumps.push({ c: new THREE.Vector3(0, H - S * 0.02, 0), r: S * 0.14, sy: 0.75 });
+    } else {
+      // 秋：枫树，树干略斜，分成两根不对称的主枝，叶子一层层铺开，一边伸得更远
+      const lean = rand() * Math.PI * 2;
+      const trunkTop = new THREE.Vector3(Math.cos(lean) * S * 0.04, S * 0.27, Math.sin(lean) * S * 0.04);
+      branch(new THREE.Vector3(0, 0, 0), trunkTop, S * 0.062, S * 0.046);
+      const P = { depth: 3, kids: [2, 3], spread: 0.55, lenK: 0.68, rK: 0.62, taper: 0.75, droop: [0, 0.04, 0.12, 0.2], minY: -0.05,
+        clumpR: 0.12, clumpSy: 0.6, clumpLift: 0.025, midClumpFrom: 3, minClumpY: 0.36, maxReach: 0.44 };
+      grow(trunkTop, turn(up, 0.7, lean), S * 0.27, S * 0.036, 0, P);
+      grow(trunkTop, turn(up, 0.38, lean + Math.PI * (0.8 + rand() * 0.3)), S * 0.22, S * 0.03, 0, P);
+      grow(trunkTop, turn(up, 0.15, lean + Math.PI * 0.5), S * 0.2, S * 0.026, 1, P);
+    }
+
+    // 把相邻的叶簇连起来，再在树冠里面垫一团，让树冠饱满、成一整片，边缘还是一团团的
+    {
+      const base = clumps.slice();
+      for (let a = 0; a < base.length; a++) for (let b = a + 1; b < base.length; b++) {
+        const A = base[a], B = base[b];
+        const d = A.c.distanceTo(B.c);
+        if (d < (A.r + B.r) * 1.35 && d > (A.r + B.r) * 0.5) {
+          const c = A.c.clone().lerp(B.c, 0.5);
+          c.y += Math.min(A.r, B.r) * 0.15;
+          clumps.push({ c, r: Math.min(A.r, B.r) * 0.72, sy: (A.sy + B.sy) / 2 });
+        }
+      }
+      let cx = 0, cy = 0, cz = 0, sw = 0, spread = 0;
+      for (const c of base) { cx += c.c.x * c.r; cy += c.c.y * c.r; cz += c.c.z * c.r; sw += c.r; }
+      cx /= sw; cy /= sw; cz /= sw;
+      for (const c of base) spread = Math.max(spread, Math.hypot(c.c.x - cx, c.c.z - cz));
+      clumps.push({ c: new THREE.Vector3(cx, cy - spread * 0.05, cz), r: spread * 0.55, sy: 0.5 });
+    }
+    // 叶簇填进格子：每个格子记下离它最近的叶簇，打光时用
+    let mnx = 1e9, mxx = -1e9, mny = 1e9, mxy = -1e9, mnz = 1e9, mxz = -1e9;
+    for (const c of clumps) {
+      mnx = Math.min(mnx, c.c.x - c.r); mxx = Math.max(mxx, c.c.x + c.r);
+      mnz = Math.min(mnz, c.c.z - c.r); mxz = Math.max(mxz, c.c.z + c.r);
+      mny = Math.min(mny, c.c.y - c.r * c.sy); mxy = Math.max(mxy, c.c.y + c.r * c.sy);
+    }
+    const i0 = Math.floor(mnx / v) - 2, k0 = Math.floor(mnz / v) - 2, j0 = Math.floor(mny / v) - 2;
+    const NI = Math.ceil(mxx / v) + 3 - i0, NK = Math.ceil(mxz / v) + 3 - k0, NJ = Math.ceil(mxy / v) + 3 - j0;
+    const field = new Float32Array(NI * NJ * NK).fill(-1);
+    const owner = new Int16Array(NI * NJ * NK).fill(-1);
+    clumps.forEach((c, ci) => {
+      const a0 = Math.floor((c.c.x - c.r * 1.2) / v), a1 = Math.ceil((c.c.x + c.r * 1.2) / v);
+      const b0 = Math.floor((c.c.y - c.r * c.sy * 1.2) / v), b1 = Math.ceil((c.c.y + c.r * c.sy * 1.2) / v);
+      const e0 = Math.floor((c.c.z - c.r * 1.2) / v), e1 = Math.ceil((c.c.z + c.r * 1.2) / v);
+      for (let i = a0; i <= a1; i++) for (let j = b0; j <= b1; j++) for (let k = e0; k <= e1; k++) {
+        const dx = i * v - c.c.x, dy = (j * v - c.c.y) / c.sy, dz = k * v - c.c.z;
+        // 叶簇底部平一些、顶部鼓一些，更像一团云
+        const fy = dy < 0 ? dy * 1.35 : dy;
+        const f = 1 - Math.sqrt(dx * dx + fy * fy + dz * dz) / c.r;
+        const idx = ((i - i0) * NJ + (j - j0)) * NK + (k - k0);
+        if (f > field[idx]) { field[idx] = f; owner[idx] = ci; }
+      }
+    });
+    for (let i = 0; i < NI; i++) for (let j = 0; j < NJ; j++) for (let k = 0; k < NK; k++) {
+      const idx = (i * NJ + j) * NK + k;
+      let f = field[idx];
+      if (f < -0.3) continue;
+      const x = (i + i0) * v, y = (j + j0) * v, z = (k + k0) * v;
+      f += noise(x * 0.3, y * 0.3, z * 0.3) * 0.22 + noise(x * 0.8, y * 0.8, z * 0.8) * 0.1;
+      if (f > 0) { put(i + i0, j + j0, k + k0, 'leaf'); clumpOf.set(key(i + i0, j + j0, k + k0), clumps[owner[idx]]); }
+    }
+    let maxY = 0, sumY = 0, sw = 0;
+    radius = 0;
+    for (const c of clumps) {
+      maxY = Math.max(maxY, c.c.y + c.r * c.sy);
+      radius = Math.max(radius, Math.hypot(c.c.x, c.c.z) + c.r * 0.8);
+      sumY += c.c.y * c.r; sw += c.r;
+    }
+    top = maxY + v;
+    crownY = sumY / sw;
   }
 
   // 只保留表面的体素
@@ -779,6 +1129,12 @@ function buildTree(season, S, seed) {
       nrm.set(x - crownC.x, (y - crownC.y) * 0.9, z - crownC.z);
       if (type === 'pine') nrm.y = nrm.y * 0.5 + Math.hypot(x, z) * 0.6;
       nrm.normalize();
+      const cl = clumpOf.get(key(i, j, k));
+      if (cl) {
+        // 每一簇叶子都有自己的亮面和暗面，树冠看起来一层一层的
+        const ln = new THREE.Vector3(x - cl.c.x, (y - cl.c.y) / cl.sy, z - cl.c.z).normalize();
+        nrm.multiplyScalar(0.45).addScaledVector(ln, 0.55).normalize();
+      }
       const lit = nrm.dot(Ld);
       const hi = smooth((lit + 0.15) / 1.0);
       color.lerp(shC, (1 - hi) * (1 - hf * 0.4) * 0.62);
@@ -788,8 +1144,8 @@ function buildTree(season, S, seed) {
         sparks.push({ x: x + nrm.x * v * 0.6, y: y + v * 0.9, z: z + nrm.z * v * 0.6, size: v * (2.4 + rand() * 2), color: season.leafHi, drift: 0 });
       }
       if (type === 'pine') {
-        if (!has(i, j + 1, k) && rand() > 0.5) color = new THREE.Color(season.snow[(rand() * season.snow.length) | 0]);
-        else if (rand() < 0.085) {
+        if (!has(i, j + 1, k) && rand() > 0.45) color = new THREE.Color(season.snow[(rand() * season.snow.length) | 0]);
+        else if (rand() < 0.1) {
           color = new THREE.Color(season.lights[(rand() * season.lights.length) | 0]); glow = true; scale = 0.85;
           const out = new THREE.Vector3(x, 0, z).normalize().multiplyScalar(v * 0.7);
           sparks.push({ x: x + out.x, y: y + v * 0.5, z: z + out.z, size: v * (4 + rand() * 2.5), color: '#' + color.getHexString(), drift: 0 });
