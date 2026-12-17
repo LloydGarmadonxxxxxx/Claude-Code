@@ -8,6 +8,17 @@
   <meta name="theme-color" content="#efe9dd" />
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="style.css" />
+  <script>
+    if (location.search.indexOf('debug') >= 0) {
+      window.__errs = [];
+      window.addEventListener('error', function (e) {
+        var t = e.target && e.target !== window ? ('加载失败: ' + (e.target.src || e.target.href)) : (e.message + ' @' + String(e.filename).split('/').pop() + ':' + e.lineno + ':' + e.colno);
+        window.__errs.push(t);
+        document.title = 'ERR ' + window.__errs.join(' | ');
+      }, true);
+      window.addEventListener('unhandledrejection', function (e) { window.__errs.push(String(e.reason)); document.title = 'ERR ' + window.__errs.join(' | '); });
+    }
+  </script>
 </head>
 <body>
   <canvas id="stage" aria-label="二维码和像素树"></canvas>
