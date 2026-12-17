@@ -1,50 +1,12 @@
 // 天空：按季节画一张通透的渐变天空，有积云、太阳光晕、光束和星星。
 // 只在“树”模式显示，“码”模式下完全透明，不影响扫码。
-import { rng } from './qr.js?v=1797532336';
+import { rng } from './qr.js?v=1797533122';
 
 const rgba = (hex, a = 1) => {
   const h = hex.replace('#', '');
   const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16);
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 };
-
-// 你画的天空图：按需加载，解码好了才用
-const imgCache = new Map();
-export function loadSkyImage(src) {
-  if (!src) return Promise.resolve(null);
-  let e = imgCache.get(src);
-  if (!e) {
-    const img = new Image();
-    img.decoding = 'async';
-    e = { img, ready: false };
-    e.p = new Promise((res) => {
-      img.onload = () => { e.ready = true; res(img); };
-      img.onerror = () => res(null);
-    });
-    img.src = new URL(src, import.meta.url).href;
-    imgCache.set(src, e);
-  }
-  return e.p;
-}
-function readyImage(sky) {
-  const e = sky.image && imgCache.get(sky.image.src);
-  return e && e.ready ? e.img : null;
-}
-// 图片铺满画布（像 object-fit: cover），ax/ay 决定裁掉哪边
-function coverRect(W, H, img, im) {
-  const k = Math.max(W / img.width, H / img.height);
-  const w = img.width * k, h = img.height * k;
-  return { x: (W - w) * (im.ax ?? 0.5), y: (H - h) * (im.ay ?? 0), w, h };
-}
-// 太阳在画布上的位置：用图片时跟着图里的太阳走
-function sunAt(W, H, sky) {
-  const img = readyImage(sky);
-  if (img) {
-    const r = coverRect(W, H, img, sky.image);
-    return { x: r.x + sky.image.sun[0] * r.w, y: r.y + sky.image.sun[1] * r.h };
-  }
-  return { x: sky.sun.x * W, y: sky.sun.y * H };
-}
 
 function makeCanvas(w, h) {
   const c = document.createElement('canvas');
@@ -147,23 +109,6 @@ export function paintSky(ctx, W, H, sky, seed = 7) {
   const bg = ctx.createLinearGradient(0, 0, 0, H);
   for (const [t, col] of sky.stops) bg.addColorStop(t, col);
   ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
-  // 有手绘天空图就直接用它，只在底部加一层很薄的雾
-  if (sky.image) {
-    const img = readyImage(sky);
-    if (img) {
-      const r = coverRect(W, H, img, sky.image);
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(img, r.x, r.y, r.w, r.h);
-      const ha = sky.image.haze ?? 0.3;
-      if (ha > 0) {
-        const hz = ctx.createLinearGradient(0, H * 0.7, 0, H);
-        hz.addColorStop(0, rgba(sky.haze, 0)); hz.addColorStop(1, rgba(sky.haze, ha));
-        ctx.fillStyle = hz; ctx.fillRect(0, H * 0.7, W, H * 0.3);
-      }
-    }
-    ctx.restore();
-    return;
-  }
 
   const sun = { x: sky.sun.x * W, y: sky.sun.y * H };
 
@@ -226,17 +171,14 @@ export function paintSky(ctx, W, H, sky, seed = 7) {
 export function paintGlare(ctx, W, H, sky) {
   ctx.clearRect(0, 0, W, H);
   const L = Math.max(W, H), S = Math.min(W, H);
-  const { x: sx, y: sy } = sunAt(W, H, sky);
-  const painted = !!sky.image;
+  const sx = sky.sun.x * W, sy = sky.sun.y * H;
   const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, L * 0.55);
-  const a = painted ? (sky.image.glare ?? 0.4) : sky.glare;
+  const a = sky.glare;
   g.addColorStop(0, rgba(sky.sun.color, 0.55 * a));
   g.addColorStop(0.15, rgba(sky.sun.color, 0.22 * a));
   g.addColorStop(0.5, rgba(sky.sun.color, 0.05 * a));
   g.addColorStop(1, rgba(sky.sun.color, 0));
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  // 手绘图里已经有太阳、光束和光斑，这里只留一层柔光，把光洒到树上
-  if (painted) return;
   // 星芒
   ctx.save();
   ctx.translate(sx, sy);
@@ -326,11 +268,6 @@ export class SkyLayer {
   }
   paint() {
     if (!this.season) return;
-    const season = this.season;
-    if (season.sky.image && !readyImage(season.sky)) {
-      // 图还没下载好：先画渐变底色，下好了再重画
-      loadSkyImage(season.sky.image.src).then((img) => { if (img && this.season === season) this.paint(); });
-    }
     const w = window.innerWidth, h = window.innerHeight;
     // 天空很柔和，不需要满分辨率；最长边限制在 1280 像素，平板上也画得快
     const k = Math.min(Math.min(window.devicePixelRatio || 1, 2) * 0.75, 1280 / Math.max(w, h));

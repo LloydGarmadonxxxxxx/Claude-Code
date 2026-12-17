@@ -224,10 +224,3 @@ body {
 body.night .brand h1 { color: #f6f1ff; text-shadow: 0 1px 12px rgba(10,20,60,.5); }
 body.night .brand p, body.night-hint #hint { color: rgba(240,236,255,.78); }
 body.sky .switch { box-shadow: 0 8px 26px -12px rgba(20,30,80,.45); }
-/* 手绘天空上，提示文字放在一块半透明的小底板上，任何颜色的天都看得清 */
-body.sky #hint {
-  padding: 5px 12px; border-radius: 99px;
-  background: rgba(255,255,255,.55); color: #4a4236;
-  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
-}
-body.sky.night-hint #hint { background: rgba(14,20,52,.42); color: rgba(240,236,255,.9); }

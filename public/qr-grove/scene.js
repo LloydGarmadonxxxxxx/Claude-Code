@@ -1,6 +1,6 @@
 // 3D 场景：像素方块组成的二维码，切换后长成一棵立体像素树
-import * as THREE from './vendor/three.module.min.js?v=1797532336';
-import { rng } from './qr.js?v=1797532336';
+import * as THREE from './vendor/three.module.min.js?v=1797533122';
+import { rng } from './qr.js?v=1797533122';
 
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const smooth = (x) => { x = clamp01(x); return x * x * (3 - 2 * x); };
