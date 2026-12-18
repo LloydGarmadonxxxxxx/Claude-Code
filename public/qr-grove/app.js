@@ -1,7 +1,7 @@
-import { Grove } from './scene.js?v=1797557713';
-import { makeMatrix, drawCode, decodeImageFile, byteLength, hashString, MAX_BYTES } from './qr.js?v=1797557713';
-import { SEASONS, ORDER, seasonByDate } from './seasons.js?v=1797557713';
-import { SkyLayer, paintSky, paintGlare } from './sky.js?v=1797557713';
+import { Grove } from './scene.js?v=1797591518';
+import { makeMatrix, drawCode, decodeImageFile, byteLength, hashString, MAX_BYTES } from './qr.js?v=1797591518';
+import { SEASONS, ORDER, seasonByDate } from './seasons.js?v=1797591518';
+import { SkyLayer, paintSky, paintGlare } from './sky.js?v=1797591518';
 
 const $ = (id) => document.getElementById(id);
 let canvas = $('stage');
@@ -29,6 +29,8 @@ const state = {
       const bytes = Uint8Array.from(b, (ch) => ch.charCodeAt(0));
       state.text = new TextDecoder().decode(bytes);
       state.mode = 'tree';
+      // 别人打开分享出来的链接：只留码/树切换和四个季节
+      document.body.classList.add('shared');
     } catch (e) { /* 忽略坏链接 */ }
   }
   const s = h.get('s');
@@ -127,7 +129,7 @@ function setSeason(k) {
   paintSeasonUI();
   grove.rebuild(matrix, SEASONS[k], seed());
   skyLayer.set(SEASONS[k]);
-  if (state.mode === 'tree') toast(SEASONS[k].hint);
+  if (state.mode === 'tree' && !document.body.classList.contains('shared')) toast(SEASONS[k].hint);
 }
 
 // ---------- 模式 ----------
