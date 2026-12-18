@@ -1,7 +1,7 @@
-import { Grove } from './scene.js?v=1797554807';
-import { makeMatrix, drawCode, decodeImageFile, byteLength, hashString, MAX_BYTES } from './qr.js?v=1797554807';
-import { SEASONS, ORDER, seasonByDate } from './seasons.js?v=1797554807';
-import { SkyLayer, paintSky, paintGlare } from './sky.js?v=1797554807';
+import { Grove } from './scene.js?v=1797557713';
+import { makeMatrix, drawCode, decodeImageFile, byteLength, hashString, MAX_BYTES } from './qr.js?v=1797557713';
+import { SEASONS, ORDER, seasonByDate } from './seasons.js?v=1797557713';
+import { SkyLayer, paintSky, paintGlare } from './sky.js?v=1797557713';
 
 const $ = (id) => document.getElementById(id);
 let canvas = $('stage');
@@ -293,6 +293,11 @@ function makePoster() {
   g.fillStyle = '#2a2520';
   g.font = '800 58px "Noto Serif SC","Songti SC","STSong",serif';
   g.fillText('码上开花', 92, y0 + 92);
+  const tw = g.measureText('码上开花').width;
+  g.font = '500 26px "Iowan Old Style","Palatino Linotype",Palatino,"Noto Serif",Georgia,serif';
+  g.fillStyle = '#8a8172';
+  g.fillText('Kɪɴɢ', 92 + tw + 22, y0 + 92);
+  g.fillStyle = '#2a2520';
   g.font = '700 30px "Noto Serif SC","Songti SC",serif';
   g.fillStyle = s.flat[0];
   g.fillText(`${s.zh} · ${s.name}`, 92, y0 + 146);

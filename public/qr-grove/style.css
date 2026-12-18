@@ -56,6 +56,11 @@ body {
   margin: 2px 0 0; font-family: var(--mono); font-size: 10px;
   letter-spacing: 0.32em; color: var(--ink-soft);
 }
+.brand .sig {
+  display: block; margin-top: 3px;
+  font-family: "Iowan Old Style", "Palatino Linotype", Palatino, "Noto Serif", Georgia, serif;
+  font-size: 12px; letter-spacing: 0.1em; color: var(--ink-soft);
+}
 .mark {
   width: 26px; height: 26px; display: grid;
   grid-template-columns: 1fr 1fr; gap: 2px;
@@ -220,7 +225,7 @@ body {
 }
 
 /* 夜空/晚霞下，标题和提示换成浅色 */
-.brand h1, .brand p, #hint { transition: color .6s; }
+.brand h1, .brand p, .brand .sig, #hint { transition: color .6s; }
 body.night .brand h1 { color: #f6f1ff; text-shadow: 0 1px 12px rgba(10,20,60,.5); }
-body.night .brand p, body.night-hint #hint { color: rgba(240,236,255,.78); }
+body.night .brand p, body.night .brand .sig, body.night-hint #hint { color: rgba(240,236,255,.78); }
 body.sky .switch { box-shadow: 0 8px 26px -12px rgba(20,30,80,.45); }

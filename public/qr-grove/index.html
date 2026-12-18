@@ -5,9 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>码上开花 · 把二维码种成一棵树</title>
   <meta name="description" content="输入链接、导入照片或文件，生成像素方块二维码，轻点一下长成一棵立体像素树。四季可换，码图和海报都能保存。" />
+  <meta name="author" content="Kɪɴɢ" />
   <meta name="theme-color" content="#efe9dd" />
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="style.css?v=1797554807" />
+  <link rel="stylesheet" href="style.css?v=1797557713" />
   <script>
     if (location.search.indexOf('debug') >= 0) {
       window.__errs = [];
@@ -30,6 +31,7 @@
     <div>
       <h1>码上开花</h1>
       <p>QR · GROVE</p>
+      <span class="sig">by Kɪɴɢ</span>
     </div>
   </header>
 
@@ -82,8 +84,8 @@
   <input type="file" id="filePhoto" accept="image/*" hidden />
   <input type="file" id="fileAny" accept=".txt,.md,.vcf,.csv,.json,.url,.html,.ics,text/*,image/*" hidden />
 
-  <script src="vendor/jsQR.js?v=1797554807"></script>
-  <script type="module" src="app.js?v=1797554807"></script>
+  <script src="vendor/jsQR.js?v=1797557713"></script>
+  <script type="module" src="app.js?v=1797557713"></script>
   <script>
     setTimeout(function () {
       if (window.__booted) return;

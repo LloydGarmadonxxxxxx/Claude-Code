@@ -1,6 +1,6 @@
 // 3D 场景：像素方块组成的二维码，切换后长成一棵立体像素树
-import * as THREE from './vendor/three.module.min.js?v=1797554807';
-import { rng } from './qr.js?v=1797554807';
+import * as THREE from './vendor/three.module.min.js?v=1797557713';
+import { rng } from './qr.js?v=1797557713';
 
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const smooth = (x) => { x = clamp01(x); return x * x * (3 - 2 * x); };
@@ -670,6 +670,25 @@ function buildIsland(season, W, seed) {
       if (d > maxD) maxD = d;
     }
   }
+  // ---- 作者署名 Kɪɴɢ：右前方那面土墙上，用浅色小石块拼出来 ----
+  const SIG = {
+    K: ['1...1', '1..1.', '1.1..', '11...', '1.1..', '1..1.', '1...1'],
+    I: ['111', '.1.', '.1.', '.1.', '111'],
+    N: ['1..1', '11.1', '1.11', '1..1', '1..1'],
+    G: ['.111', '1...', '1.11', '1..1', '.111'],
+  };
+  const sigPx = 0.34, sigRows = 7, sigWord = ['K', 'I', 'N', 'G'];
+  let sigCols = -1;
+  for (const ch of sigWord) sigCols += SIG[ch][0].length + 1;
+  const sigZ0 = hw - 2.4; // 靠近前角，往 -z 写，屏幕上正好从左往右读
+  const sigTop = -3.2;
+  const sigZA = sigZ0 - sigCols * sigPx - 0.4, sigZB = sigZ0 + 0.4;
+  const sigYA = sigTop - sigRows * sigPx - 0.5, sigYB = sigTop + 0.4;
+  // 署名后面的那段墙至少要有这么深
+  for (let k = 0; k < W; k++) {
+    const z = -hw + 0.5 + k;
+    if (z > sigZA - 0.6 && z < sigZB + 0.6) dep[W - 1][k] = Math.max(dep[W - 1][k], Math.ceil(-sigYA) + 1);
+  }
   const D = (i, k) => (i < 0 || k < 0 || i >= W || k >= W ? 0 : dep[i][k]);
   // 草皮往下垂几格
   const dirtC = pal.dirt.map(C), stoneC = pal.stone.map(C);
@@ -713,6 +732,7 @@ function buildIsland(season, W, seed) {
       }
     }
   }
+  const nMain = body.length;
   // 从外墙上找一个点：沿某个方向往外走到这一层没土为止
   const sidePoint = (yMin, yMax) => {
     for (let tries = 0; tries < 40; tries++) {
@@ -819,6 +839,26 @@ function buildIsland(season, W, seed) {
       rim.push({ x: px, y: 0.27, z: pz, sx: 0.3, sy: 0.1, sz: 0.3, c: C(rand() < 0.5 ? '#c8452e' : '#a0602e') });
     } else {
       tuft(px, pz);
+    }
+  }
+  // 署名前面别挂石块和细根
+  for (let i = body.length - 1; i >= nMain; i--) {
+    const b = body[i];
+    if (b.x > hw - 1.4 && b.z > sigZA && b.z < sigZB && b.y > sigYA - 0.5 && b.y < sigYB + 0.5) body.splice(i, 1);
+  }
+  {
+    const ink = C(winter ? '#f7fbff' : '#f4ead6');
+    const xF = hw + 0.04 + 0.5 + 0.035;
+    let col = 0;
+    for (const ch of sigWord) {
+      const g = SIG[ch], h = g.length, w = g[0].length;
+      for (let r = 0; r < h; r++) for (let q = 0; q < w; q++) {
+        if (g[r][q] !== '1') continue;
+        const y = sigTop - (sigRows - h + r + 0.5) * sigPx; // 小型大写字母和 K 底边对齐
+        const z = sigZ0 - (col + q + 0.5) * sigPx;
+        body.push({ x: xF, y, z, sx: 0.07, sy: sigPx * 0.92, sz: sigPx * 0.92, c: jit(ink, 0.05) });
+      }
+      col += w + 1;
     }
   }
   return { body, rim, depth: maxD, wallH };
