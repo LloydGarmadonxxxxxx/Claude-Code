@@ -1,7 +1,7 @@
-import { Grove } from './scene.js?v=1797539039';
-import { makeMatrix, drawCode, decodeImageFile, byteLength, hashString, MAX_BYTES } from './qr.js?v=1797539039';
-import { SEASONS, ORDER, seasonByDate } from './seasons.js?v=1797539039';
-import { SkyLayer, paintSky, paintGlare } from './sky.js?v=1797539039';
+import { Grove } from './scene.js?v=1797554807';
+import { makeMatrix, drawCode, decodeImageFile, byteLength, hashString, MAX_BYTES } from './qr.js?v=1797554807';
+import { SEASONS, ORDER, seasonByDate } from './seasons.js?v=1797554807';
+import { SkyLayer, paintSky, paintGlare } from './sky.js?v=1797554807';
 
 const $ = (id) => document.getElementById(id);
 let canvas = $('stage');
@@ -428,7 +428,7 @@ window.__debug = {
   setMode, setSeason, applyText: (t) => { input.value = t; return applyText(t); },
   codeDataURL: (size = 900) => codeCanvas(size).toDataURL('image/png'),
   posterDataURL: () => makePoster().toDataURL('image/png'),
-  state,
+  state, grove,
 };
 
 paintSeasonUI();

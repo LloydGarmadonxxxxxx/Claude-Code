@@ -1,6 +1,6 @@
 // 3D 场景：像素方块组成的二维码，切换后长成一棵立体像素树
-import * as THREE from './vendor/three.module.min.js?v=1797539039';
-import { rng } from './qr.js?v=1797539039';
+import * as THREE from './vendor/three.module.min.js?v=1797554807';
+import { rng } from './qr.js?v=1797554807';
 
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const smooth = (x) => { x = clamp01(x); return x * x * (3 - 2 * x); };
@@ -10,6 +10,13 @@ const easeOutBack = (x) => {
   return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
 };
 const lerp = (a, b, t) => a + (b - a) * t;
+// 轻微回弹：长出来时稍微鼓一下再回到原大小，不会一下子弹得太猛
+const easeOutSoft = (x) => {
+  x = clamp01(x);
+  const c1 = 0.7, c3 = c1 + 1;
+  return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
+};
+const seg = (t, a, b) => clamp01((t - a) / (b - a));
 
 // 3D 值噪声
 function makeNoise(seed) {
@@ -73,6 +80,10 @@ export class Grove {
     this.mode = 'flat';
     this.m = 0; // 0=码  1=树
     this.g = 0; // 树生长进度
+    // 码⇄树 是一整段时间线 T：0=码 1=树。u 匀速走向目标，T 像弹簧一样柔和地跟着 u，
+    // 所以开始和结束都是慢慢加速、慢慢停下，中途点回去也是顺着折回，不会突然倒放
+    this.T = 0; this.u = 0; this.Tv = 0;
+    this.gCap = 1; // 换季节/换内容时先让树收起来再长
     this.pop = 1; // 换内容时方块弹出的进度
     this.yaw = 0; this.pitch = 0; // 用户拖动
     this.yawV = 0;
@@ -259,7 +270,7 @@ export class Grove {
       const rr = Math.sqrt(rand()) * Math.min(half * 0.95, this.treeR * 1.35);
       const x = Math.cos(a) * rr, z = Math.sin(a) * rr;
       const s = tree.v * (0.6 + rand() * 0.7);
-      decor.push({ x, z, s, rot: rand() * Math.PI, color: new THREE.Color(season.decor[(rand() * season.decor.length) | 0]), t0: 0.55 + rand() * 0.4 });
+      decor.push({ x, z, s, rot: rand() * Math.PI, color: new THREE.Color(season.decor[(rand() * season.decor.length) | 0]), t0: 0.5 + rand() * 0.3 });
     }
     this.decor = decor;
     this.decorMesh = new THREE.InstancedMesh(boxGeo, this.lambert, decor.length);
@@ -311,22 +322,32 @@ export class Grove {
   update(dt) {
     this.time += dt;
     this.idle += dt;
-    // 待重建：等树收起来
+    // 时间线：码→树 约 3 秒，树→码 约 2.5 秒，两边是同一条路正着走和倒着走
+    const target = this.mode === 'tree' ? 1 : 0;
+    const dur = target ? 2.5 : 2.0;
+    this.u += Math.max(-dt / dur, Math.min(dt / dur, target - this.u));
+    const w = 8;
+    for (let k = 0, n = Math.max(1, Math.ceil(dt / 0.02)), h = dt / n; k < n; k++) {
+      this.Tv += (w * w * (this.u - this.T) - 2 * w * this.Tv) * h;
+      this.T += this.Tv * h;
+    }
+    if (this.u === target && Math.abs(this.T - target) < 0.0005 && Math.abs(this.Tv) < 0.003) { this.T = target; this.Tv = 0; }
+    this.T = clamp01(this.T);
+    // 待重建：先让树收起来，换好再长回来
     if (this.pending) {
-      this.g = Math.max(0, this.g - dt / 0.55);
-      this.dirtyTree = true;
-      if (this.g <= 0) {
+      this.gCap = Math.max(0, this.gCap - dt / 0.6);
+      if (this.gCap <= 0 || this.g <= 0) {
         const p = this.pending;
         this.build(p.matrix, p.season, p.seed);
         this.pop = 0;
+        this.gCap = 0;
       }
-    } else if (this.mode === 'tree') {
-      this.m = Math.min(1, this.m + dt / 1.5);
-      if (this.m > 0.62) this.g = Math.min(1, this.g + dt / 2.6);
-    } else {
-      this.g = Math.max(0, this.g - dt / 0.9);
-      if (this.g < 0.3) this.m = Math.max(0, this.m - dt / 1.3);
+    } else if (this.gCap < 1) {
+      this.gCap = Math.min(1, this.gCap + dt / 2.0);
     }
+    // 镜头转过去（m）和树长出来（g）有一段重叠：镜头还在转，树已经开始冒芽
+    this.m = seg(this.T, 0, 0.52);
+    this.g = Math.min(seg(this.T, 0.3, 1), this.gCap);
     if (this.pop < 1) this.pop = Math.min(1, this.pop + dt / 1.0);
 
     // 拖动的惯性 + 空闲时轻轻摆动
@@ -356,7 +377,7 @@ export class Grove {
     }
     this.updateCamera();
 
-    const settled = (this.mode === 'tree' && this.g >= 1) || (this.mode === 'flat' && this.m <= 0);
+    const settled = !this.pending && ((this.mode === 'tree' && this.T >= 1 && this.g >= 1) || (this.mode === 'flat' && this.T <= 0));
     if (settled && !this.wasSettled && this.onModeSettled) this.onModeSettled(this.mode);
     this.wasSettled = settled;
   }
@@ -385,8 +406,9 @@ export class Grove {
       const p = smooth((m - o.d * 0.35) / 0.65);
       const ps = pop >= 1 ? 1 : easeOutBack((pop - o.d * 0.45) / 0.55);
       const h = lerp(0.42, o.hIso, p) * Math.max(0.001, ps);
-      const hop = Math.sin(p * Math.PI) * 0.9;
-      const w = 0.5 * (0.5 + 0.5 * Math.min(1, ps)) * (p > 0 && p < 1 ? 0.92 : 1);
+      // 从中间往外一圈圈轻轻浮起再落下，像水波
+      const hop = Math.sin(p * Math.PI) * 0.32;
+      const w = 0.5 * (0.5 + 0.5 * Math.min(1, ps)) * (1 - 0.07 * Math.sin(p * Math.PI));
       tmpP.set(o.x, hop, o.z);
       tmpS.set(w, h, w);
       tmpM.compose(tmpP, tmpQ.identity(), tmpS);
@@ -421,9 +443,12 @@ export class Grove {
       const v = this.voxSize;
       for (let i = 0; i < list.length; i++) {
         const o = list[i];
-        const s = easeOutBack((g - o.t0) / 0.14);
+        const s = easeOutSoft((g - o.t0) / 0.2);
         const k = Math.max(0.0001, s) * v * (o.scale || 1);
-        tmpP.set(o.x, o.y, o.z);
+        // 叶子从所在那一团的中心往外长开
+        const e = Math.min(1, s);
+        if (o.ox !== undefined) tmpP.set(lerp(o.ox, o.x, e), lerp(o.oy, o.y, e), lerp(o.oz, o.z, e));
+        else tmpP.set(o.x, o.y, o.z);
         tmpS.set(k, k, k);
         tmpM.compose(tmpP, tmpQ.identity(), tmpS);
         mesh.setMatrixAt(i, tmpM);
@@ -1154,16 +1179,33 @@ function buildTree(season, S, seed) {
         color = cTop.set('#ffffff').clone();
       }
     }
-    // 生长顺序：先树干从下往上，再树冠
+    // 生长顺序：树干和枝从下往上、从里往外长；枝条长到哪里，那一团叶子就从中心往外开到哪里，
+    // 不会先出一棵光秃秃的枝干再整片冒叶子
     const dist = Math.hypot(x, z) / (radius || 1);
-    const t0 = s.kind === 'trunk' ? hf * 0.32 : 0.28 + hf * 0.35 + dist * 0.22 + rand() * 0.08;
-    voxels.push({ x, y: y + v * 0.5, z, color, glow, scale, t0: Math.min(0.86, t0) });
+    const arrive = (yy, rr) => clamp01((yy / v - minJ) / spanJ) * 0.24 + rr * 0.08;
+    let t0, ox, oy, oz;
+    if (s.kind === 'trunk') {
+      t0 = arrive(y, dist);
+    } else if (type === 'pine') {
+      t0 = 0.08 + hf * 0.55 + dist * 0.14 + rand() * 0.04;
+      ox = x * 0.35; oy = y + v * 0.5; oz = z * 0.35;
+    } else {
+      const cl = clumpOf.get(key(i, j, k));
+      if (cl) {
+        const rd = Math.min(1, Math.hypot(x - cl.c.x, (y - cl.c.y) / cl.sy, z - cl.c.z) / cl.r);
+        t0 = arrive(cl.c.y, Math.hypot(cl.c.x, cl.c.z) / (radius || 1)) * 0.75 + rd * 0.24 + rand() * 0.05;
+        ox = lerp(cl.c.x, x, 0.25); oy = lerp(cl.c.y, y + v * 0.5, 0.25); oz = lerp(cl.c.z, z, 0.25);
+      } else {
+        t0 = 0.2 + hf * 0.35 + dist * 0.15 + rand() * 0.05;
+      }
+    }
+    voxels.push({ x, y: y + v * 0.5, z, ox, oy, oz, color, glow, scale, t0: Math.min(0.8, t0) });
   }
   if (type === 'pine') {
     // 顶上的星星
     const sy = top + v * 0.6;
     const pts = [[0, 0, 0], [0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 2, 0]];
-    for (const [a, b, c] of pts) voxels.push({ x: a * v, y: sy + b * v, z: c * v, color: new THREE.Color('#ffd84a'), glow: true, scale: 1, t0: 0.86 });
+    for (const [a, b, c] of pts) voxels.push({ x: a * v, y: sy + b * v, z: c * v, color: new THREE.Color('#ffd84a'), glow: true, scale: 1, t0: 0.78 });
     sparks.push({ x: 0, y: sy + v * 0.5, z: 0, size: v * 14, color: '#ffe48a', drift: 0 });
     top = sy + 2.5 * v;
   }

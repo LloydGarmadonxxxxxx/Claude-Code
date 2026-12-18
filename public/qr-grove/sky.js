@@ -1,6 +1,6 @@
 // 天空：按季节画一张通透的渐变天空，有积云、太阳光晕、光束和星星。
 // 只在“树”模式显示，“码”模式下完全透明，不影响扫码。
-import { rng } from './qr.js?v=1797539039';
+import { rng } from './qr.js?v=1797554807';
 
 const rgba = (hex, a = 1) => {
   const h = hex.replace('#', '');
