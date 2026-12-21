@@ -231,4 +231,4 @@ body.night .brand p, body.night .brand .sig, body.night-hint #hint { color: rgba
 body.sky .switch { box-shadow: 0 8px 26px -12px rgba(20,30,80,.45); }
 
 /* 分享出去的页面：只留码/树切换和四个季节 */
-body.shared .row.source, body.shared .row.actions, body.shared #hint { display: none; }
+.shared .row.source, .shared .row.actions, .shared #hint { display: none !important; }

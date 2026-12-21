@@ -1,6 +1,6 @@
 // 3D 场景：像素方块组成的二维码，切换后长成一棵立体像素树
-import * as THREE from './vendor/three.module.min.js?v=1797591518';
-import { rng } from './qr.js?v=1797591518';
+import * as THREE from './vendor/three.module.min.js?v=1797835427';
+import { rng } from './qr.js?v=1797835427';
 
 const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const smooth = (x) => { x = clamp01(x); return x * x * (3 - 2 * x); };
@@ -316,6 +316,17 @@ export class Grove {
   setMode(mode) {
     this.mode = mode;
     this.idle = 0;
+    // 切换时停住拖动留下的惯性，镜头只走最短的那段路
+    this.yawV = 0;
+    this.wrapYaw();
+  }
+
+  // 转了好几圈的角度收回到一圈以内（在树的画面里看起来完全一样）
+  wrapYaw() {
+    if (this.m < 0.999) return;
+    const TAU = Math.PI * 2;
+    // 让 π/4 + yaw 落在 (-π, π]：回到码的时候最多转半圈
+    this.yaw -= TAU * Math.ceil((this.yaw - 0.75 * Math.PI) / TAU);
   }
 
   // ---------- 每帧更新 ----------
@@ -353,8 +364,11 @@ export class Grove {
     // 拖动的惯性 + 空闲时轻轻摆动
     this.yaw += this.yawV * dt;
     this.yawV *= Math.pow(0.04, dt);
+    this.wrapYaw();
     if (!this.dragging && this.idle > 2.5) {
-      const target = Math.sin(this.time * 0.25) * 0.22;
+      let target = Math.sin(this.time * 0.25) * 0.22;
+      // 往最近的那一圈回，不倒着转好几圈
+      target += Math.PI * 2 * Math.round((this.yaw - target) / (Math.PI * 2));
       this.yaw = lerp(this.yaw, target, 1 - Math.pow(0.6, dt));
       this.pitch = lerp(this.pitch, 0, 1 - Math.pow(0.5, dt));
     }

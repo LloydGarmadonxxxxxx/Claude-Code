@@ -1,5 +1,5 @@
 // 二维码数据生成、2D 码图绘制、从图片识别二维码
-import qrcode from './vendor/qrcode-gen.js?v=1797591518';
+import qrcode from './vendor/qrcode-gen.js?v=1797835427';
 
 const enc = new TextEncoder();
 qrcode.stringToBytes = (s) => Array.from(enc.encode(s));
