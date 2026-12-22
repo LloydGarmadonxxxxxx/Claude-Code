@@ -1,5 +1,5 @@
 // 二维码数据生成、2D 码图绘制、从图片识别二维码
-import qrcode from './vendor/qrcode-gen.js?v=1797835427';
+import qrcode from './vendor/qrcode-gen.js?v=1797906407';
 
 const enc = new TextEncoder();
 qrcode.stringToBytes = (s) => Array.from(enc.encode(s));
@@ -43,55 +43,63 @@ export function rng(seed) {
   };
 }
 
-function shade(hex, k) {
-  const v = parseInt(hex.slice(1), 16);
-  const f = (x) => Math.max(0, Math.min(255, Math.round(x * k)));
-  return `rgb(${f(v >> 16)},${f((v >> 8) & 255)},${f(v & 255)})`;
-}
-
-// 把码画成像素方块风格的 2D 图（保证能扫：深色块足够深，四周留 4 格白边）
-export function drawCode(matrix, palette, size = 1200, opts = {}) {
-  const { n, dark, finder } = matrix;
-  const finderPal = opts.finder || palette;
-  const quiet = opts.quiet ?? 4;
-  const total = n + quiet * 2;
-  const cell = Math.floor(size / total);
+// 画码：相连的格子连成一整片，外角磨圆；颜色从左上到右下慢慢变深。
+// 深色块都足够深、四周留 4 格白边，保证能扫。
+export function drawCode(matrix, season, size = 1200, opts = {}) {
+  const { n, dark } = matrix;
+  const quiet = 4, total = n + quiet * 2;
+  const cell = Math.max(2, Math.floor(size / total));
   const px = cell * total;
   const cv = opts.canvas || document.createElement('canvas');
   cv.width = cv.height = px;
   const g = cv.getContext('2d');
-  g.fillStyle = opts.bg || '#fbf8f1';
+  g.fillStyle = season.paper;
   g.fillRect(0, 0, px, px);
-  const rand = rng(opts.seed ?? 7);
-  const half = cell / 2;
-  for (let r = 0; r < n; r++) {
-    for (let c = 0; c < n; c++) {
-      if (!dark(r, c)) continue;
-      const x0 = (c + quiet) * cell;
-      const y0 = (r + quiet) * cell;
-      for (let sy = 0; sy < 2; sy++) {
-        for (let sx = 0; sx < 2; sx++) {
-          const pal = finder(r, c) ? finderPal : palette;
-          const col = pal[(rand() * pal.length) | 0];
-          const x = x0 + sx * half, y = y0 + sy * half;
-          g.fillStyle = col;
-          g.fillRect(x, y, Math.ceil(half), Math.ceil(half));
-          if (cell >= 8) {
-            const b = Math.max(1, Math.round(half * 0.14));
-            g.fillStyle = shade(col, 1.04);
-            g.fillRect(x, y, Math.ceil(half), b);
-            g.fillStyle = shade(col, 0.95);
-            g.fillRect(x, y + half - b, Math.ceil(half), b);
-          }
-        }
+  const on = (r, c) => r >= 0 && c >= 0 && r < n && c < n && dark(r, c);
+  const eye = (r, c) => matrix.finder(r, c);
+  const grad = g.createLinearGradient(0, 0, px, px);
+  grad.addColorStop(0, season.code[0]); grad.addColorStop(1, season.code[1]);
+  const R = cell * 0.36, r2 = cell * 0.30;
+  const trace = (want) => {
+    g.beginPath();
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+      if (eye(r, c) || !!dark(r, c) !== want) continue;
+      const x = (c + quiet) * cell, y = (r + quiet) * cell;
+      const u = on(r - 1, c), d = on(r + 1, c), l = on(r, c - 1), t = on(r, c + 1);
+      if (want) {
+        const a = !u && !l ? R : 0, b = !u && !t ? R : 0, e = !d && !t ? R : 0, f = !d && !l ? R : 0;
+        const o = 0.35; // 相邻的格子叠一点点，不留缝
+        g.moveTo(x + a, y - (u ? o : 0)); g.lineTo(x + cell - b, y - (u ? o : 0)); if (b) g.quadraticCurveTo(x + cell, y, x + cell, y + b); g.lineTo(x + cell + (t ? o : 0), y + cell - e); if (e) g.quadraticCurveTo(x + cell, y + cell, x + cell - e, y + cell);
+        g.lineTo(x + f, y + cell + (d ? o : 0)); if (f) g.quadraticCurveTo(x, y + cell, x, y + cell - f); g.lineTo(x - (l ? o : 0), y + a); if (a) g.quadraticCurveTo(x, y, x + a, y); g.closePath();
+      } else {
+        // 凹进去的角也补圆，连起来才顺
+        const k = (cx, cy, sx, sy) => { g.moveTo(cx, cy); g.lineTo(cx + sx * r2, cy); g.quadraticCurveTo(cx, cy, cx, cy + sy * r2); g.closePath(); };
+        const ok = (rr, cc) => on(rr, cc) && !eye(rr, cc);
+        if (u && l && ok(r - 1, c) && ok(r, c - 1) && on(r - 1, c - 1)) k(x, y, 1, 1);
+        if (u && t && ok(r - 1, c) && ok(r, c + 1) && on(r - 1, c + 1)) k(x + cell, y, -1, 1);
+        if (d && l && ok(r + 1, c) && ok(r, c - 1) && on(r + 1, c - 1)) k(x, y + cell, 1, -1);
+        if (d && t && ok(r + 1, c) && ok(r, c + 1) && on(r + 1, c + 1)) k(x + cell, y + cell, -1, -1);
       }
     }
+  };
+  g.fillStyle = grad;
+  if (cell >= 5 && n < 78) { trace(true); g.fill(); trace(false); g.fill(); } else {
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (dark(r, c) && !eye(r, c)) g.fillRect((c + quiet) * cell, (r + quiet) * cell, cell, cell);
+  }
+  // 三个定位角
+  const rr = (x, y, w, q) => { g.beginPath(); g.roundRect ? g.roundRect(x, y, w, w, q) : g.rect(x, y, w, w); g.fill(); };
+  for (const [r, c] of [[0, 0], [0, n - 7], [n - 7, 0]]) {
+    const x = (c + quiet) * cell, y = (r + quiet) * cell;
+    g.fillStyle = season.finder; rr(x, y, 7 * cell, 1.55 * cell);
+    g.fillStyle = season.paper; rr(x + cell, y + cell, 5 * cell, 0.85 * cell);
+    g.fillStyle = season.finder; rr(x + 2 * cell, y + 2 * cell, 3 * cell, 0.75 * cell);
   }
   return cv;
 }
 
 // 从图片里找二维码：多种尺寸都试一遍，也试反色
 export async function decodeImageFile(file) {
+  if (!window.jsQR) await loadScript(new URL('./vendor/jsQR.js?v=1797906407', import.meta.url).href); // 用到照片识别时才下载
   const bmp = await loadImage(file);
   const tries = [1400, 1000, 700, 480];
   const w0 = bmp.width, h0 = bmp.height;
@@ -120,4 +128,8 @@ function loadImage(file) {
     img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('图片打不开')); };
     img.src = url;
   });
+}
+
+function loadScript(src) {
+  return new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('识别工具没下载成功')); document.head.appendChild(s); });
 }
